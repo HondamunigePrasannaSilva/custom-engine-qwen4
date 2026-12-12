@@ -1,0 +1,17 @@
+{
+  "label": "basalt-8803663-kvres262k-S2-warmup",
+  "concurrency": 5,
+  "prompt_tokens_approx": 1000,
+  "max_tokens": 256,
+  "wall_s": 1.57,
+  "ok": 5,
+  "failed": 0,
+  "total_out_tokens": 1280,
+  "aggregate_tok_s": 814.2,
+  "per_stream_tok_s_median": 284.7,
+  "per_stream_tok_s_min": 266.8,
+  "per_stream_tok_s_max": 326.2,
+  "prompt_tokens_median": 1028,
+  "ttft_s_median": 0.58,
+  "ttft_s_max": 0.6
+}
