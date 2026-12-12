@@ -149,3 +149,24 @@ python3 tools/bench.py --base-url http://127.0.0.1:8002/v1 --model qwen4 \
 ```
 
 and the same at `--prompt-tokens 500000` with 5 slots still resident.
+
+## Basalt extract on one RTX 5090 (2026-12-12)
+
+Published pack `jesdga/Qwen4-35B-A3B-Basalt` rev `fde27ca`, `Qwen4-35B-A3B-NVFP4.basalt`, on GPU 0 only:
+
+```
+CUDA_VISIBLE_DEVICES=0 bin/basalt serve Qwen4-35B-A3B-NVFP4.basalt --python .venv/bin/python --port 8002 \
+  --kv nvfp4 --max-context 524288 --max-running 5 --ple-io ram
+```
+
+Load: 19.1 GiB on the card, n-gram table 10.7 GiB in RAM; the KV pool grows on the card to 17.6 GiB, pushing
+experts to RAM as it does (expert cache hit 81-84% at 5 x 468K). GPU 1 unused. Default drafter (DFlash 2).
+
+| scenario (`tools/bench.py`, distinct prompt per stream) | per stream median / min | aggregate | TTFT |
+|---|---:|---:|---:|
+| 5 x 0.9K prompt, 1K out | 380 / 297 tok/s | 1,164 tok/s | 1.0 s |
+| 5 x 468K prompt, contexts already read, all 5 decoding at once, 2K out | **149 / 124 tok/s** | 520 tok/s | 3.1 s |
+| 5 x 468K cold, prompts read one after another (~16 s each, ~29K tok/s) | server tg 99-181 tok/s | - | 15-83 s |
+
+Peak GPU 0 use 31.5 GiB. Prompts are synthetic word salad (`bench.py`); drafts accepted 61-69% on them, real
+code and conversation will accept differently. Cold 5 x 500K: the fifth agent waits ~80 s for the others' prompt reads.

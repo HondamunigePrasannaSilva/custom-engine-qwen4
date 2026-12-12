@@ -1,13 +1,18 @@
 #!/usr/bin/env python3
 """Engine-agnostic OpenAI-compatible benchmark: TTFT, decode tok/s, concurrency."""
-import argparse, json, statistics, sys, threading, time, urllib.request, urllib.error
+import argparse, json, random, statistics, sys, threading, time, urllib.request, urllib.error
 
-def make_prompt(approx_tokens):
-    # ~4 chars/token. Unique-ish filler so prefix caching can't trivially dedupe across runs.
-    base = ("The quick brown fox jumps over the lazy dog near the riverbank at dawn. "
-            "Scientists recorded the measurement carefully and logged the result. ")
-    reps = max(1, int(approx_tokens * 4 / len(base)) + 1)
-    return (base * reps)[: approx_tokens * 4]
+WORDS = ("river engine signal harbor lantern copper meadow circuit falcon granite orbit canvas thunder velvet "
+         "compass ember glacier anchor prism willow beacon cobalt summit marble tundra quartz harvest nimbus").split()
+
+def make_prompt(approx_tokens, seed):
+    # Different text from the first token on for every request, so no request shares a cached prefix with another.
+    rng = random.Random(seed)
+    out, n = [f"Document {seed}.\n"], 0
+    while n < approx_tokens * 4:          # ~4 chars a token
+        w = rng.choice(WORDS) + rng.choice(" " * 9 + ".,\n")
+        out.append(w); n += len(w)
+    return "".join(out)
 
 def one_request(cfg, idx, results, lock):
     url = cfg["base_url"].rstrip("/") + "/chat/completions"
@@ -15,11 +20,12 @@ def one_request(cfg, idx, results, lock):
         "model": cfg["model"],
         "messages": [
             {"role": "user",
-             "content": cfg["prompt"] + f"\n\nRequest #{idx}. Summarize the above in detail."}
+             "content": make_prompt(cfg["prompt_tokens"], cfg["seed"] + idx) + "\n\nSummarize the above in detail."}
         ],
         "max_tokens": cfg["max_tokens"],
         "temperature": 0.7,
         "stream": True,
+        "stream_options": {"include_usage": True},   # the true token count: a chunk can carry several tokens
     }
     if cfg.get("reasoning_effort"):
         body["reasoning_effort"] = cfg["reasoning_effort"]
@@ -32,6 +38,7 @@ def one_request(cfg, idx, results, lock):
     t0 = time.perf_counter()
     ttft = None
     ntok = 0
+    usage = None
     err = None
     try:
         with urllib.request.urlopen(req, timeout=cfg["timeout"]) as resp:
@@ -46,6 +53,8 @@ def one_request(cfg, idx, results, lock):
                     obj = json.loads(payload)
                 except Exception:
                     continue
+                if obj.get("usage"):
+                    usage = obj["usage"]
                 ch = (obj.get("choices") or [{}])[0]
                 delta = ch.get("delta") or {}
                 piece = delta.get("content") or delta.get("reasoning_content") or delta.get("reasoning") or ""
@@ -61,11 +70,13 @@ def one_request(cfg, idx, results, lock):
             except Exception:
                 pass
     total = time.perf_counter() - t0
+    if usage and usage.get("completion_tokens"):
+        ntok = usage["completion_tokens"]
     decode_s = max(total - (ttft or 0), 1e-9)
     with lock:
         results.append({
             "idx": idx, "error": err, "ttft_s": ttft, "total_s": total,
-            "out_tokens": ntok,
+            "out_tokens": ntok, "prompt_tokens": (usage or {}).get("prompt_tokens"),
             "decode_tok_s": (ntok - 1) / decode_s if ntok > 1 else None,
         })
 
@@ -94,6 +105,9 @@ def run(cfg):
             out["per_stream_tok_s_median"] = round(statistics.median(per), 1)
             out["per_stream_tok_s_min"] = round(min(per), 1)
             out["per_stream_tok_s_max"] = round(max(per), 1)
+        pts = [r["prompt_tokens"] for r in ok if r["prompt_tokens"]]
+        if pts:
+            out["prompt_tokens_median"] = int(statistics.median(pts))
         if ttfts:
             out["ttft_s_median"] = round(statistics.median(ttfts), 2)
             out["ttft_s_max"] = round(max(ttfts), 2)
@@ -112,13 +126,14 @@ def main():
     p.add_argument("--api-key", default=None)
     p.add_argument("--reasoning-effort", default=None)
     p.add_argument("--timeout", type=int, default=1800)
+    p.add_argument("--seed", type=int, default=0, help="change it between runs so no run reuses another's cache")
     a = p.parse_args()
     cfg = {
         "base_url": a.base_url, "model": a.model, "label": a.label,
         "concurrency": a.concurrency, "prompt_tokens": a.prompt_tokens,
         "max_tokens": a.max_tokens, "api_key": a.api_key,
         "reasoning_effort": a.reasoning_effort, "timeout": a.timeout,
-        "prompt": make_prompt(a.prompt_tokens),
+        "seed": a.seed,
     }
     print(json.dumps(run(cfg), indent=2))
 
