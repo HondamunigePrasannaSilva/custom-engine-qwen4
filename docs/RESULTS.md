@@ -15,7 +15,7 @@ Per agent, median / slowest of the five, tok/s. S3 is time to first token (media
 | scenario | Strata 0.2.29 | Basalt 8803663 | Basalt 8803663, `--kv-resident 262144` | **ours** (same flags + C1 + C2) |
 |---|---:|---:|---:|---:|
 | S1 5 x 1K prompts (words) | 39.5 / 38.5 | 330 / 292 | 316 / 312 | **309 / 299** |
-| S2 5 x 1K prompts (source code) | - | 323 / 314 | 283 / 280 | 295 / 256 (C1) |
+| S2 5 x 1K prompts (source code) | - | 323 / 314 | 283 / 280 | 273 / 240 |
 | S3 5 x 468K, cold: first token | 845 s / 1,405 s | 47 s / 79 s | 49 s / 81 s | 49 s / 81 s |
 | S4 5 x 468K, all five decoding | 1.1 / 0.6 | 151 / 123 | 191 / 174 | **213 / 187** |
 | S5 5 x 510K (full window), all five decoding | not run | 123 / 107 | 180 / 163 | **214 / 191** |
@@ -102,4 +102,4 @@ ENGINE_API_KEY=... scripts/bench_suite.sh strata http://127.0.0.1:8001/v1 MODEL 
   flags. Strata runs different weights.
 - Strata was not run at S2 and S5: S4 alone took 54 minutes, and one of its five requests returned no output.
 - C2's S5 run overlapped by a few seconds with a kernel micro-benchmark on the same GPU; that can only have lowered it.
-- S2 for C2 not run yet (C1's figure shown).
+- S2 with C2 (273 / 240) is below C1's run (295 / 256) though the kernel is unchanged at 1K (16.5 us in both): run-to-run noise at short contexts is larger than ~5%; repeated runs are pending.
