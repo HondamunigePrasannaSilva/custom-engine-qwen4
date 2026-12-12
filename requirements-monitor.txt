@@ -1,0 +1,2 @@
+# The terminal monitor (monitor/monitor.py) only; the server does not need it.
+textual==8.2.8

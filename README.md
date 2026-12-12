@@ -82,6 +82,21 @@ CLAUDE_CODE_MAX_CONTEXT_TOKENS=524288 claude
 
 (Not yet verified against this tree - it is a gate in [docs/PLAN.md](docs/PLAN.md).)
 
+## Statistics in the terminal
+
+`monitor/` is Strata's terminal monitor (MIT, [monitor/LICENSE.strata](monitor/LICENSE.strata)), the ten files
+it runs on copied in, so it needs neither Strata nor its server package:
+
+```bash
+uv pip install --python .venv/bin/python -r requirements-monitor.txt     # textual
+.venv/bin/python monitor/monitor.py                      # live views of http://127.0.0.1:8002
+.venv/bin/python monitor/monitor.py --once [--json]      # one snapshot
+```
+
+Views: overview, serving, requests, engine, hardware, logs. Against this server it reads `/health`, `/v1/status`
+and `/metrics`; fields only Strata's newer `/v1/telemetry` reports (slot occupancy, batch rows) show `--`
+until the server serves that route ([docs/PLAN.md](docs/PLAN.md) Phase 4).
+
 ## Tests
 
 ```bash
