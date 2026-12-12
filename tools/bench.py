@@ -1,13 +1,31 @@
 #!/usr/bin/env python3
 """Engine-agnostic OpenAI-compatible benchmark: TTFT, decode tok/s, concurrency."""
 import argparse, json, random, statistics, sys, threading, time, urllib.request, urllib.error
+from pathlib import Path
 
 WORDS = ("river engine signal harbor lantern copper meadow circuit falcon granite orbit canvas thunder velvet "
          "compass ember glacier anchor prism willow beacon cobalt summit marble tundra quartz harvest nimbus").split()
 
+CORPUS = None
+
+def load_corpus(root):
+    # Source files under root, concatenated with their paths: code, as an agent's context is.
+    files = sorted(p for p in Path(root).rglob("*") if p.suffix in (".cpp", ".hpp", ".cu", ".cuh", ".py", ".md") and p.is_file())
+    text = "".join(f"\n// ===== {p}\n" + p.read_text(errors="replace") for p in files)
+    if len(text) < 1_000_000:
+        sys.exit(f"--corpus {root}: only {len(text)} characters of source")
+    return text
+
 def make_prompt(approx_tokens, seed):
     # Different text from the first token on for every request, so no request shares a cached prefix with another.
     rng = random.Random(seed)
+    if CORPUS:                            # a window of real code starting at a seeded offset, wrapping around
+        n = approx_tokens * 3             # code is ~3 characters a token
+        start = rng.randrange(len(CORPUS))
+        body = (CORPUS[start:] + CORPUS)[:n]
+        while len(body) < n:
+            body += CORPUS[:n - len(body)]
+        return f"Document {seed}.\n" + body
     out, n = [f"Document {seed}.\n"], 0
     while n < approx_tokens * 4:          # ~4 chars a token
         w = rng.choice(WORDS) + rng.choice(" " * 9 + ".,\n")
@@ -20,7 +38,7 @@ def one_request(cfg, idx, results, lock):
         "model": cfg["model"],
         "messages": [
             {"role": "user",
-             "content": make_prompt(cfg["prompt_tokens"], cfg["seed"] + idx) + "\n\nSummarize the above in detail."}
+             "content": make_prompt(cfg["prompt_tokens"], cfg["seed"] + idx) + cfg["ask"]}
         ],
         "max_tokens": cfg["max_tokens"],
         "temperature": 0.7,
@@ -127,13 +145,19 @@ def main():
     p.add_argument("--reasoning-effort", default=None)
     p.add_argument("--timeout", type=int, default=1800)
     p.add_argument("--seed", type=int, default=0, help="change it between runs so no run reuses another's cache")
+    p.add_argument("--corpus", help="build prompts from the source files under this folder instead of random words")
     a = p.parse_args()
+    global CORPUS
+    if a.corpus:
+        CORPUS = load_corpus(a.corpus)
     cfg = {
         "base_url": a.base_url, "model": a.model, "label": a.label,
         "concurrency": a.concurrency, "prompt_tokens": a.prompt_tokens,
         "max_tokens": a.max_tokens, "api_key": a.api_key,
         "reasoning_effort": a.reasoning_effort, "timeout": a.timeout,
         "seed": a.seed,
+        "ask": ("\n\nExplain what the code above does, then write an improved version of its most complex function."
+                if a.corpus else "\n\nSummarize the above in detail."),
     }
     print(json.dumps(run(cfg), indent=2))
 

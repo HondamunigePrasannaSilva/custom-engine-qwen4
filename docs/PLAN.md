@@ -86,11 +86,57 @@ Strata's monitor falls back.
 - **Gate:** `strata monitor --url http://127.0.0.1:8002 --once --json` renders every view with
   no fallback while `bench.py --concurrency 5` runs.
 
-## Phase 5 - close the gap
+## Phase 5 - make the fork faster than Basalt (started 2026-12-12)
 
-Whatever Phase 2 leaves short. Candidates, in order of expected payoff: two-GPU layout for
-resident 5 x 512K KV; drafter choice per workload (DFlash 2 vs MTP); n-gram table in RAM
-(`--ple-io ram`, 10.7 GiB locked - measure swap pressure first, Strata lost 5.7x that way).
+The engine is a Qwen4-only fork of Basalt; until this phase its compute code is Basalt's, unchanged. This phase makes
+it our own: changes aimed at one workload - 5 agents, 512K each, one RTX 5090 plus at most 10 GB of the second card -
+each one kept only if it measurably beats unmodified Basalt and costs no quality.
+
+### Where we start (measured, GPU 0 only, published NVFP4 pack)
+
+| | ours = Basalt 8803663 | Strata 0.2.29 |
+|---|---:|---:|
+| 5 x 1K, per agent | 380 tok/s | 39.5 tok/s |
+| 5 x 468K all decoding, per agent | 149 tok/s (min 124) | (running) |
+| cold 5 x 468K, last first token | 83 s (prompt read ~29K tok/s, one at a time) | |
+
+What the long-context run shows: the KV pool grows on the card and pushes experts to RAM; 16-19% of routed experts
+then miss the card and run **on the CPU** (`hit=81-84%`, `pcie=0%`). At 1K every expert is on the card.
+
+### B - the benchmark (every engine, every change)
+
+`scripts/bench_suite.sh ENGINE` runs, against one server on GPU 0 (and the 10 GB peer where the run says so):
+
+| id | scenario | reported |
+|---|---|---|
+| S1 | 5 x 1K word prompts, 1K out | per-agent median/min, aggregate |
+| S2 | 5 x 1K **code** prompts (this repo's sources), 1K out | same - drafting behaves as for Claude Code |
+| S3 | 5 x 468K cold, 1 token out | TTFT median/max, wall time |
+| S4 | the S3 contexts again, 2K out, all decoding | per-agent median/min, aggregate, expert hit |
+| S5 | 5 x ~510K (full context) as S3+S4 | fits or not; per-agent |
+
+Engines: **ours** (this tree), **Basalt** (upstream `8803663`, `third-party/basalt/bin/basalt`, same pack and flags),
+**Strata** (its own pack, GPU 0 only, `--parallel 5`). Distinct seeds per run; each scenario run twice, second reported.
+
+### P - profile before changing anything
+
+- Decode window at S4: split GPU time (kernels, `nsys`) from CPU expert time; how much of a window waits on the CPU.
+- Prompt read at S3: kernel time by stage, against the card's FP4/FP8 tensor-core peak.
+
+### I - candidate improvements, in order of expected payoff
+
+1. **No expert on the CPU at long context.** Measure first with the peer card's copies (`--gpu-mode peer`, capped
+   at 10 GB with `peer-reserve-mib`), which is Basalt's own mechanism. Then our own: placement that sizes KV and
+   experts for 5 x 512K up front instead of evicting experts as KV grows; KV the indexer does not select kept
+   off the card (`--kv-resident` costs).
+2. **Prompt read throughput** (cold start): whatever the S3 profile shows - chunk size, attention/indexer
+   kernels at long context, overlap of the n-gram table reads.
+3. **Drafting for code and tool calls:** DFlash 2 vs MTP per S2, draft length.
+4. **Decode kernels** that the S4 profile ranks first.
+
+Rule: a change is kept only if S1-S4 are not worse than Basalt and the one it targets is better, and the quality
+suite (`docs/precision/quality-suite.md`) shows no KLD regression; otherwise it is reverted. Results go in
+`docs/PERFORMANCE.md`, Basalt and Strata beside ours.
 
 ## Evaluated and rejected (do not retry)
 
