@@ -9,7 +9,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 LABEL=$1 URL=$2 MODEL=$3; shift 3
 SCEN=${*:-S1 S2 S3 S4 S5}
 SEED_BASE=${SEED_BASE:-$(date +%s)}
-OUT=${OUT:-$ROOT/.run/suite/$LABEL-$SEED_BASE}
+OUT=${OUT:-$ROOT/results/suite/$LABEL-$SEED_BASE}
 mkdir -p "$OUT"
 PY="$ROOT/.venv/bin/python"
 

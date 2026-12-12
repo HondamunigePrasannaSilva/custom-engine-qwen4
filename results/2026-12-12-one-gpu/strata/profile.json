@@ -1,0 +1,56 @@
+{
+  "exe": "component:strata-q4-lite/strata-q4-lite",
+  "args": [
+    "--model",
+    "/home/prasanna/bench/strata-data/models/qwen4-35b-a3b/Qwen4-35B-A3B-Ultra.strata",
+    "--ple-gguf",
+    "/home/prasanna/bench/strata-data/models/qwen4-35b-a3b/Qwen4-35B-A3B-PLE-Q8_0.gguf",
+    "--max-ctx",
+    "524288",
+    "--kv",
+    "int8",
+    "--vision",
+    "/home/prasanna/bench/strata-data/models/qwen4-35b-a3b/Qwen4-35B-A3B-Vision.strata"
+  ],
+  "cwd": "/home/prasanna/.local/share/strata/terminal/0.1.78",
+  "tokenizer": "/home/prasanna/bench/strata-data/packs/qwen4-35b-a3b-ultra/tokenizer",
+  "model_name": "qwen4-35b-a3b-ultra",
+  "arch": "qwen4exp_q4_lite",
+  "log": "/home/prasanna/.local/share/strata/install/strata-qwen4-35b-a3b-ultra.log",
+  "lib_dirs": [],
+  "port": 8001,
+  "drafting": "dflash2",
+  "effort": "high",
+  "thinking": "on",
+  "ui_thinking_written": "on",
+  "qwen4_mtp": "/home/prasanna/bench/strata-data/models/qwen4-35b-a3b/Qwen4-35B-A3B-MTP.strata",
+  "qwen4_mtp_mode": "auto",
+  "gpu_roles": {
+    "0": "main"
+  },
+  "gpu": [
+    0
+  ],
+  "gpu_order": "as_given",
+  "gpu_cards": {
+    "0": "RTX 5090"
+  },
+  "gpus_asked": true,
+  "host": "0.0.0.0",
+  "api_key": "<redacted>",
+  "open_browser": false,
+  "shape_title": "Qwen Qwen4-35B-A3B",
+  "args_written": [
+    "--model",
+    "/home/prasanna/bench/strata-data/models/qwen4-35b-a3b/Qwen4-35B-A3B-Ultra.strata",
+    "--ple-gguf",
+    "/home/prasanna/bench/strata-data/models/qwen4-35b-a3b/Qwen4-35B-A3B-PLE-Q8_0.gguf",
+    "--max-ctx",
+    "524288",
+    "--kv",
+    "int8",
+    "--vision",
+    "/home/prasanna/bench/strata-data/models/qwen4-35b-a3b/Qwen4-35B-A3B-Vision.strata"
+  ],
+  "state_epoch": 1
+}

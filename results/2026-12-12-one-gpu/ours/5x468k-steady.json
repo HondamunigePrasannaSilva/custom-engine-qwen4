@@ -1,0 +1,17 @@
+{
+  "label": "gpu0-5x500k-steady",
+  "concurrency": 5,
+  "prompt_tokens_approx": 550000,
+  "max_tokens": 2048,
+  "wall_s": 15.63,
+  "ok": 5,
+  "failed": 0,
+  "total_out_tokens": 8129,
+  "aggregate_tok_s": 520.2,
+  "per_stream_tok_s_median": 149.4,
+  "per_stream_tok_s_min": 123.6,
+  "per_stream_tok_s_max": 174.7,
+  "prompt_tokens_median": 468171,
+  "ttft_s_median": 3.12,
+  "ttft_s_max": 3.3
+}
