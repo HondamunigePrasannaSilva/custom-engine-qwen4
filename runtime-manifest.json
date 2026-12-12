@@ -8,13 +8,13 @@
   },
   "serving": {
     "host": "0.0.0.0",
-    "port": 8001,
+    "port": 8002,
     "max_ctx": 524288,
     "slots": 5,
     "dense_fp8": true,
     "kv_cache": "int8",
     "spec": true,
-    "model_id": "qwen4-35b-a3b",
+    "model_id": "qwen4",
     "note": "kv int8 and MTP drafting chosen from measurements in docs/PERFORMANCE.md"
   },
   "runtime": {

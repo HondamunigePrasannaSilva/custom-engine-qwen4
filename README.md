@@ -4,7 +4,7 @@ A custom CUDA inference engine for **Qwen4-35B-A3B**, in the shape of
 [inkling-2-mini-abliterated-ingine](https://github.com/HondamunigePrasannaSilva/inkling-2-mini-abliterated-ingine),
 targeting **5 concurrent agents at 512K context, 100-150 tok/s each**.
 
-> **Status: Phase 0 — scaffold and analysis. No kernels are implemented yet.**
+> **Status: Phases 0, 1a, 1b done; Phase 1c (weight reader) in progress. No kernels are implemented yet.**
 > What is here is the project skeleton, the architecture read from the real checkpoint,
 > a roofline feasibility study, a measured baseline from the box this targets, and a
 > phased plan with per-phase correctness gates. See [docs/PLAN.md](docs/PLAN.md).
@@ -123,7 +123,7 @@ python3 tools/inventory.py <snapshot-dir> --emit docs/load-plan.json
 ## Acceptance gate
 
 ```bash
-python3 tools/bench.py --base-url http://127.0.0.1:8001/v1 --model qwen4 \
+python3 tools/bench.py --base-url http://127.0.0.1:8002/v1 --model qwen4 \
   --concurrency 5 --prompt-tokens 1024 --max-tokens 256
 ```
 

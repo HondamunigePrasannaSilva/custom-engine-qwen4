@@ -17,7 +17,9 @@ small shapes, compared tensor-by-tensor. This mirrors `inkling-src/tools/inkling
 - `scripts/install.sh`: uv, cmake 4.4.4, ninja 1.13.2, CUDA 13.4.92 inside the repo.
 - Pinned in `runtime-manifest.json`. Nothing system-wide.
 - `native/apps/bench/main.cu`: measures achievable bandwidth and a PLE-style
-  90 B scattered row gather.
+  scattered row gather. (Its row size, 90 B, is wrong - real rows are 128/136 B - and
+  its fixed 4096-row index set is L2-resident after the first launch, so the gather
+  figure is an L2/launch-overhead number, not a DRAM one. Re-measure before Phase 6.)
 - **Gate met:** an `sm_120a` kernel builds and runs on the box; 1700 GB/s measured.
 
 ## Phase 1b - load plan from checkpoint metadata (done)
@@ -33,6 +35,11 @@ small shapes, compared tensor-by-tensor. This mirrors `inkling-src/tools/inkling
 
 ## Phase 1c - safetensors reader
 - Actually read the FP8 shards and quantise to the engine's weight format.
+- Pinned revision `96ea0a8` (what the load plan and the download both use).
+- **Only the MoE experts are FP8** (trunk 40x256x3 + MTP 256x3 = 31,488
+  `weight_scale_inv` tensors), block-wise 128x128, scale is a reciprocal: multiply.
+  Attention, linear attention, hyper-connections, router, shared expert, embeddings
+  and `lm_head` are BF16 - Phases 2-4 need no dequant path at all.
 - Requires the 60 GB download; blocked on that, not on design.
 - **Gate:** tensor shapes and dtypes match the plan emitted by Phase 1b.
 
@@ -58,7 +65,9 @@ small shapes, compared tensor-by-tensor. This mirrors `inkling-src/tools/inkling
 - **Gate:** `bench.py --concurrency 5` aggregate > 400 tok/s at 1K context.
 
 ## Phase 6 - PLE n-gram table
-- 160M rows, 90 B each, 20.3 GiB at Q8_0.
+- 160M rows x 128 values: 128 B/row FP8 as shipped (19.1 GiB), 136 B at Q8_0 (20.3 GiB).
+- Weights are at `layers.1.ple` while `ple_layer_ids` is [2]: settle the index
+  convention against the reference first.
 - Hot rows resident in VRAM, cold fetches batched and overlapped with compute.
 - Do **not** mlock the whole table (see PERFORMANCE.md - 5.7x regression).
 - **Gate:** no regression in aggregate tok/s with PLE enabled.
@@ -79,9 +88,50 @@ small shapes, compared tensor-by-tensor. This mirrors `inkling-src/tools/inkling
 - **Gate:** per-stream >= 100 tok/s at 5 concurrent. **This is the project target.**
 
 ## Phase 10 - serving
-- Reuse ingine's OpenAI-compatible server and SSE streaming.
+- Reuse ingine's OpenAI-compatible server and SSE streaming. It serves only
+  `/v1/chat/completions`, `/v1/models` and `/health` - the two items below are new.
 - Chunked-prefill continuous batching so a long prompt does not stall other slots.
 - Qwen4 chat template, `<think>` parsing, tool-call parsing.
+
+### Claude Code must be able to use this engine as its model
+Claude Code speaks the **Anthropic Messages API**, not OpenAI. Required:
+- `POST /v1/messages`, streaming SSE (`message_start`, `content_block_start/delta/stop`,
+  `message_delta`, `message_stop`), `thinking` blocks from Qwen4's `<think>`,
+  `tool_use` / `tool_result` mapped onto Qwen4's tool-call format, `system` as string or
+  block array, `stop_reason` `tool_use` / `end_turn` / `max_tokens`.
+- `POST /v1/messages/count_tokens`.
+- Accept `/v1/v1/messages` as an alias: clients given a `.../v1` base append `/v1` again
+  (Strata hit exactly this; see its `serve/test_anthropic_base_url.py`).
+- Any model name accepted, so Claude Code's own names map to this model.
+- Client setup, as Strata's `strata_cli/launch/harness.py` does it:
+  `ANTHROPIC_BASE_URL=http://127.0.0.1:8002` (no `/v1`), `ANTHROPIC_AUTH_TOKEN`,
+  `ANTHROPIC_MODEL` and `ANTHROPIC_DEFAULT_{OPUS,SONNET,HAIKU}_MODEL` and
+  `ANTHROPIC_SMALL_FAST_MODEL` all set to `qwen4`, `CLAUDE_CODE_MAX_CONTEXT_TOKENS=524288`,
+  `CLAUDE_CODE_MAX_OUTPUT_TOKENS`, `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`.
+- **Prefix reuse across turns is a hard requirement, not an optimisation.** Claude Code
+  resends a ~20-30K-token system prompt plus the whole conversation every turn. With 30
+  recurrent delta-net layers, KV paging alone cannot reuse a prefix: the engine must
+  snapshot recurrent state at prefix boundaries per slot. Without it every turn
+  re-prefills the full history (196 s at 510K on the baseline).
+- **Gate:** the real `anthropic` Python SDK streams a reply and a tool call against
+  :8002; then `claude -p "list the files here and summarise README.md"` with the env
+  above completes a multi-tool session against this engine.
+
+### Statistics view: Strata's terminal monitor
+Reuse Strata's monitor (MIT, `Niko1221/Strata`, `terminal/strata_cli/monitor.py`,
+textual) instead of writing a TUI. It already attaches to any server:
+`strata monitor --url http://127.0.0.1:8002`. The engine only has to serve what it reads:
+- `GET /health` (unauthenticated): `status`, `model`, `family`, `max_context`, `loaded`,
+  `api_key`, `images`, `image_generation`, `service`.
+- `GET /status` and `GET /metrics` (authenticated): the schema `strata_cli/overview.py`
+  `build()` consumes - `live` (slots, queued, `decode_tok_s`, `prefill_tok_s_mean`,
+  `tps`), `recent` requests (`prompt_tokens`, `output_tokens`, `reused`, time),
+  `hardware` / `hardware_static` / `history` (per-GPU `vram_used/total`, `util`, `temp`,
+  `power`, PCIe gen/width/rx, with `*_hist` series), and `experts`.
+- The monitor tolerates a missing `/metrics` (falls back to its older Overview), so
+  `/health` + `/status` can ship first.
+- **Gate:** `strata monitor --url http://127.0.0.1:8002 --once --json` renders every
+  view with no fallback, while `tools/bench.py --concurrency 5` runs.
 
 ## Optional - two GPUs
 Not needed for the throughput target (see roofline), but a layer split across two cards

@@ -45,8 +45,11 @@ These are the real work. None of them exist in `inkling-src/native/src/kernels`.
    `indexer_compress_ratio` 4. Selects which keys the 10 full-attention layers read.
 4. **PLE n-gram table** — `ngram_size` 3, `ngram_vocab_size_base` 10,000,000,
    `split_ngram_parts` 128, `ple_layer_ids` [2], `heads_per_ngram` 8.
-   **160,003,086 rows, 20.3 GiB at Q8_0, 90 B per row.**
-5. **MTP head** — 1 layer, `rope_theta` 1e7, hybrid. Worth ~+50% decode (measured here:
+   **160,003,086 rows of 128 values: 128 B/row as shipped (FP8 E4M3, 19.1 GiB),
+   136 B/row at Q8_0 (20.3 GiB).** 128 tensors `ngram_embedding.shard_N` of
+   [1,250,028 x 128]. Weights sit at `layers.1.ple` although `ple_layer_ids` is [2] -
+   confirm the index convention against the reference before Phase 6.
+5. **MTP head** — 1 layer, `rope_theta` 1e7, hybrid. Worth ~+44% decode (measured here:
    133 -> 191 tok/s single stream).
 6. **mRoPE** — `mrope_interleaved` true, `mrope_section` [11,11,10],
    `partial_rotary_factor` 0.25.
