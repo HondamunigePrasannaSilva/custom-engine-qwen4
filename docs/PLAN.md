@@ -125,14 +125,19 @@ Engines: **ours** (this tree), **Basalt** (upstream `8803663`, `third-party/basa
 
 ### I - candidate improvements, in order of expected payoff
 
-1. **No expert on the CPU at long context.** Measure first with the peer card's copies (`--gpu-mode peer`, capped
-   at 10 GB with `peer-reserve-mib`), which is Basalt's own mechanism. Then our own: placement that sizes KV and
-   experts for 5 x 512K up front instead of evicting experts as KV grows; KV the indexer does not select kept
-   off the card (`--kv-resident` costs).
+Everything runs on GPU 0 alone first; the second card's 10 GB is the last step, used only for what one card
+cannot reach.
+
+1. **No expert on the CPU at long context, one card.** First Basalt's own `--kv-resident` (KV past N cells per
+   agent in pinned RAM, only the selected pieces streamed; Basalt measured 7-9% slower than resident at 500K):
+   every expert stays on the card. Then our own: placement that sizes KV and experts for 5 x 512K up front
+   instead of evicting experts as KV grows.
 2. **Prompt read throughput** (cold start): whatever the S3 profile shows - chunk size, attention/indexer
    kernels at long context, overlap of the n-gram table reads.
 3. **Drafting for code and tool calls:** DFlash 2 vs MTP per S2, draft length.
 4. **Decode kernels** that the S4 profile ranks first.
+5. **Last: the second card, at most 10 GB** (`--gpu-mode peer`, capped with `peer-reserve-mib`), on top of
+   the best one-card setup: what it adds at S4/S5.
 
 Rule: a change is kept only if S1-S4 are not worse than Basalt and the one it targets is better, and the quality
 suite (`docs/precision/quality-suite.md`) shows no KLD regression; otherwise it is reverted. Results go in
