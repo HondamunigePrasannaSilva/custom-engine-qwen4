@@ -1,0 +1,14 @@
+{
+  "label": "ours-e1-c2-C64K-read",
+  "concurrency": 5,
+  "prompt_tokens_approx": 77101,
+  "max_tokens": 1,
+  "wall_s": 9.82,
+  "ok": 5,
+  "failed": 0,
+  "total_out_tokens": 5,
+  "aggregate_tok_s": 0.5,
+  "prompt_tokens_median": 65680,
+  "ttft_s_median": 6.12,
+  "ttft_s_max": 9.74
+}

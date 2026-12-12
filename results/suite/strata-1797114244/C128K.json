@@ -1,0 +1,17 @@
+{
+  "label": "strata-C128K",
+  "concurrency": 5,
+  "prompt_tokens_approx": 154202,
+  "max_tokens": 2048,
+  "wall_s": 649.06,
+  "ok": 5,
+  "failed": 0,
+  "total_out_tokens": 9877,
+  "aggregate_tok_s": 15.2,
+  "per_stream_tok_s_median": 6.4,
+  "per_stream_tok_s_min": 4.3,
+  "per_stream_tok_s_max": 32.5,
+  "prompt_tokens_median": 131278,
+  "ttft_s_median": 323.47,
+  "ttft_s_max": 585.89
+}

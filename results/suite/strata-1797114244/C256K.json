@@ -1,0 +1,17 @@
+{
+  "label": "strata-C256K",
+  "concurrency": 5,
+  "prompt_tokens_approx": 308404,
+  "max_tokens": 2048,
+  "wall_s": 1919.49,
+  "ok": 5,
+  "failed": 0,
+  "total_out_tokens": 9790,
+  "aggregate_tok_s": 5.1,
+  "per_stream_tok_s_median": 2.8,
+  "per_stream_tok_s_min": 2.5,
+  "per_stream_tok_s_max": 26.3,
+  "prompt_tokens_median": 262764,
+  "ttft_s_median": 1028.84,
+  "ttft_s_max": 1845.72
+}

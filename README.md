@@ -11,17 +11,32 @@ Basalt supports were removed. See [What was extracted](#what-was-extracted).
 
 ## Results
 
-One RTX 5090 (GPU 0 only), the same client and scenarios for every engine. **Ours in dark green.**
+One RTX 5090 (GPU 0 only), the same client and prompts for every engine: 5 agents at once, each with its own
+context of 32K to 512K tokens, 2048 tokens out. **Ours in dark green**; the target is 100 tok/s for every agent.
+
+![Tokens per agent vs context](docs/img/sweep_decode.png)
+
+![Slowest agent vs context](docs/img/sweep_decode_slowest.png)
+
+- **At the full 512K window ours is the fastest:** 150 tok/s per agent (slowest 176 counted from its first token),
+  Basalt with the same flags 134, Basalt as shipped 96 - below the target. vLLM cannot hold one 512K context on
+  one card; Strata was too slow to run there (about 1 tok/s at 468K).
+- **32K-128K:** ours and both Basalts within run-to-run noise of each other (~260 tok/s at 32K).
+- **256K: ours is behind both Basalts (171 vs 185 and 193).** Our `--kv-resident 262144` keeps each agent's first
+  256K cells on the card and the rest in RAM; at 256K + output an agent just crosses that line and pays for the
+  RAM path that Basalt without it does not use. Next fix: choose the resident size from the free memory.
+- **vLLM** (its qwen4 image, NVFP4) keeps up to 64K (117 tok/s at 32K) but has room for only 313K tokens of
+  history in total on one card: from 128K it serves agents in turns, and the waiting counts.
+- **Strata** runs 15 tok/s per agent at 32K and falls from there.
+
+![Cold start vs context](docs/img/sweep_cold_start.png)
+
+Reading five fresh prompts: ours and Basalt are the same code path (91 s for five 510K prompts); vLLM 1.2-2x
+slower where it fits; Strata 13-31x slower.
+
+### At 1K and 468K
 
 ![Decode speed per agent, 5 agents at once](docs/img/decode_per_agent.png)
-
-**The target - 5 agents at 512K, 100+ tok/s each, on one GPU - is met**, the slowest agent at 191 tok/s. Against
-Basalt run with the same flags (the fair comparison: only our code differs) ours is ~19% faster at the full window;
-Strata could not hold five long contexts on one card. vLLM: being measured with the same suite.
-
-![Cold start](docs/img/cold_start.png)
-
-Cold start - five 468K prompts read from nothing - is Basalt's prompt path, unchanged so far.
 
 ![QSA indexer block scores kernel](docs/img/indexer_scores_kernel.png)
 

@@ -1,0 +1,17 @@
+{
+  "label": "basalt-8803663-C32K",
+  "concurrency": 5,
+  "prompt_tokens_approx": 38550,
+  "max_tokens": 2048,
+  "wall_s": 6.91,
+  "ok": 5,
+  "failed": 0,
+  "total_out_tokens": 9485,
+  "aggregate_tok_s": 1372.2,
+  "per_stream_tok_s_median": 300.2,
+  "per_stream_tok_s_min": 286.4,
+  "per_stream_tok_s_max": 303.5,
+  "prompt_tokens_median": 32897,
+  "ttft_s_median": 0.06,
+  "ttft_s_max": 0.08
+}

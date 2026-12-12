@@ -1,0 +1,17 @@
+{
+  "label": "strata-C32K",
+  "concurrency": 5,
+  "prompt_tokens_approx": 38550,
+  "max_tokens": 2048,
+  "wall_s": 127.75,
+  "ok": 5,
+  "failed": 0,
+  "total_out_tokens": 9427,
+  "aggregate_tok_s": 73.8,
+  "per_stream_tok_s_median": 25.7,
+  "per_stream_tok_s_min": 17.9,
+  "per_stream_tok_s_max": 40.9,
+  "prompt_tokens_median": 32803,
+  "ttft_s_median": 46.68,
+  "ttft_s_max": 80.71
+}

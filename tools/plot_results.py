@@ -60,7 +60,7 @@ def hbars(ax, rows, unit, xmax, fmt="{:.0f}", note=None):
     y = list(range(len(rows)))[::-1]
     for yi, (name, v, c, extra) in zip(y, rows):
         if v is None:
-            ax.text(xmax * 0.01, yi, "not run", va="center", ha="left", fontsize=9, color=MUTED, style="italic")
+            ax.text(xmax * 0.01, yi, extra or "not run", va="center", ha="left", fontsize=9, color=MUTED, style="italic")
             continue
         ax.barh(yi, v, height=0.62, color=c, edgecolor="white", linewidth=2)
         ax.text(v + xmax * 0.012, yi, (f"{v:.1f}" if v < 10 else fmt.format(v)) + f" {unit}" + (f"  {extra}" if extra else ""), va="center",
@@ -83,7 +83,10 @@ def decode_plot():
             d = load(label, scen)
             med = d.get("per_stream_tok_s_median") if d else None
             mn = d.get("per_stream_tok_s_min") if d else None
-            rows.append((name, med, c, (f"(slowest {mn:.1f})" if mn < 10 else f"(slowest {mn:.0f})") if mn is not None else ""))
+            extra = (f"(slowest {mn:.1f})" if mn < 10 else f"(slowest {mn:.0f})") if mn is not None else ""
+            if med is None and label == "vllm" and scen in ("S4", "S5"):
+                extra = "does not fit on one card (313K tokens of KV in total)"
+            rows.append((name, med, c, extra))
         hbars(ax, rows, "tok/s", xmax, note=title)
         ax.axvline(TARGET, color=INK, linestyle=(0, (3, 3)), linewidth=1)
     axes[0].set_title("- - -  target: 100 tok/s per agent", loc="right", fontsize=9, color=INK, pad=6)
@@ -131,8 +134,10 @@ def kernel_plot():
 SWEEP = [32, 64, 128, 256, 512]
 # contexts an engine could not serve at all on one card (see results/suite/vllm-512k-does-not-fit/server.log)
 NOFIT = {"vllm": [512]}
-MARKERS = {OURS: "o"}
-GRAY_STYLE = ["s", "^", "D", "v", "P"]   # every other engine: gray, told apart by marker and a name at the line's end
+# every other engine: gray, told apart by shade, dash and marker, and named at the line's end
+GRAY_STYLE = {"strata": ("#b5b5b5", (0, (1, 2)), "s"), "basalt-8803663": ("#8c8c8c", (0, (5, 3)), "^"),
+              "basalt-8803663-kvres262k": ("#5f5f5f", "-", "D"), "vllm": ("#a3a3a3", (0, (6, 2, 1, 2)), "v")}
+NOTRUN = {"strata": [512]}   # ~1 tok/s at 468K: hours per point
 
 
 def sweep_points(label, key, read):
@@ -147,26 +152,24 @@ def sweep_points(label, key, read):
 
 
 def sweep_plot(fname, title, key, read, ylabel, target=None, logy=False):
-    fig, ax = plt.subplots(figsize=(8.6, 4.6))
+    fig, ax = plt.subplots(figsize=(9.6, 5.0))
     if logy:
         ax.set_yscale("log")
-    ends, gi = [], 0
+    ends, notes = [], []
     for name, label, c in RUNS:
         xs, ys = sweep_points(label, key, read)
         if not xs:
             continue
         if c == OURS:
-            col, mk, lw, z = OURS, "o", 2.4, 3
+            col, ls, mk, lw, z = OURS, "-", "o", 2.6, 3
         else:
-            col, mk, lw, z = "#8a8a8a", GRAY_STYLE[gi % len(GRAY_STYLE)], 1.6, 2
-            gi += 1
-        ax.plot(xs, ys, color=col, marker=mk, markersize=7, linewidth=lw, zorder=z,
+            (col, ls, mk), lw, z = GRAY_STYLE[label], 1.6, 2
+        ax.plot(xs, ys, color=col, linestyle=ls, marker=mk, markersize=7, linewidth=lw, zorder=z,
                 markeredgecolor="white", markeredgewidth=1.2)
         for k in NOFIT.get(label, []):
-            yb = ax.get_ylim()[0] if logy else 0
-            ax.plot([k], [yb], marker="x", color=col, markersize=8, markeredgewidth=2, clip_on=False, zorder=z)
-            ax.annotate(f"{name}: does not fit", (k, yb), xytext=(-6, 8), textcoords="offset points",
-                        ha="right", fontsize=8, color=INK)
+            notes.append(f"{name} at {k}K: does not fit on one card")
+        for k in NOTRUN.get(label, []):
+            notes.append(f"{name} at {k}K: not run (about 1 tok/s at 468K)")
         ends.append([ys[-1], xs[-1], name, col])
     # names at the right end, nudged apart so they never overlap
     ends.sort()
@@ -203,7 +206,9 @@ def sweep_plot(fname, title, key, read, ylabel, target=None, logy=False):
     ax.set_xlabel("context per agent (5 agents at once)", fontsize=9, color=MUTED)
     ax.set_ylabel(ylabel, fontsize=9, color=MUTED)
     ax.set_title(title, loc="left", fontsize=11, color=INK, fontweight="bold", pad=10)
-    fig.subplots_adjust(right=0.74, left=0.09, top=0.88, bottom=0.12)
+    if notes:
+        fig.text(0.09, 0.015, "   ".join(notes), fontsize=8, color=MUTED, ha="left", va="bottom")
+    fig.subplots_adjust(right=0.70, left=0.09, top=0.88, bottom=0.17)
     fig.savefig(OUT / fname, dpi=160, facecolor="white")
     plt.close(fig)
 

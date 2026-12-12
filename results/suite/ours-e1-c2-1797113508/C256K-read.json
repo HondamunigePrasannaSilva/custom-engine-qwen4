@@ -1,0 +1,14 @@
+{
+  "label": "ours-e1-c2-C256K-read",
+  "concurrency": 5,
+  "prompt_tokens_approx": 308404,
+  "max_tokens": 1,
+  "wall_s": 41.92,
+  "ok": 5,
+  "failed": 0,
+  "total_out_tokens": 5,
+  "aggregate_tok_s": 0.1,
+  "prompt_tokens_median": 262286,
+  "ttft_s_median": 25.45,
+  "ttft_s_max": 41.64
+}

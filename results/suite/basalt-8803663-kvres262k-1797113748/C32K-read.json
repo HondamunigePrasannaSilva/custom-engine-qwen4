@@ -1,0 +1,14 @@
+{
+  "label": "basalt-8803663-kvres262k-C32K-read",
+  "concurrency": 5,
+  "prompt_tokens_approx": 38550,
+  "max_tokens": 1,
+  "wall_s": 5.42,
+  "ok": 5,
+  "failed": 0,
+  "total_out_tokens": 5,
+  "aggregate_tok_s": 0.9,
+  "prompt_tokens_median": 32783,
+  "ttft_s_median": 3.68,
+  "ttft_s_max": 5.41
+}

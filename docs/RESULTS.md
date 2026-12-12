@@ -1,4 +1,4 @@
-# Results: ours vs Basalt vs Strata
+# Results: ours vs Basalt vs vLLM vs Strata
 
 Qwen4-35B-A3B, **5 concurrent agents, up to 512K context each, one RTX 5090.** Target: 100-150 tok/s per agent.
 
@@ -7,6 +7,8 @@ Every number here was measured on the same machine with the same client (`tools/
 servers' per-request log lines are in [`results/`](../results/); each table row names its folder.
 
 ## Summary
+
+![Tokens per agent vs context](img/sweep_decode.png)
 
 ![Decode speed per agent](img/decode_per_agent.png)
 
@@ -28,6 +30,51 @@ Per agent, median / slowest of the five, tok/s. S3 is time to first token (media
   re-read them, and answered at about 1 tok/s; its cold read of five long prompts took 23 minutes against 81 s.
 - **Most of the long-context gain over stock Basalt comes from a setting**, `--kv-resident 262144` (column 3),
   which Basalt already has: it keeps every expert on the card. Our own code adds the rest (column 4).
+
+## Context sweep: 5 agents at 32K-512K
+
+`scripts/bench_suite.sh LABEL URL MODEL SWEEP` (`scripts/sweep_all.sh` for every engine, `scripts/suite_vllm.sh` for
+vLLM). Per context: 5 fresh prompts with 1 token out (the cold start), then the same prompts - their contexts
+cached - with 2048 tokens out. GPU 0 only, one run each.
+
+**Tokens per agent, waiting included** (all five agents' output tokens / wall time / 5), and in brackets the
+median and slowest agent counted from each agent's first token:
+
+| context | Strata 0.2.29 | vLLM qwen4 image | Basalt 8803663 | Basalt, `--kv-resident 262144` | **ours** |
+|---|---|---|---|---|---|
+| 32K | 15 (26 / 18) | 117 (127 / 124) | 274 (300 / 286) | 263 (278 / 250) | 260 (286 / 256) |
+| 64K | 6 (10 / 9) | 71 (112 / 111) | 264 (280 / 279) | 251 (263 / 256) | 261 (281 / 267) |
+| 128K | 3 (6 / 4) | 33 (141 / 115) | 241 (281 / 250) | 214 (246 / 237) | 234 (260 / 231) |
+| 256K | 1 (3 / 2) | 14 (167 / 29) | 193 (233 / 208) | 185 (236 / 200) | 171 (190 / 176) |
+| 512K | not run | does not fit | 96 (124 / 110) | 134 (186 / 156) | 150 (196 / 176) |
+
+**Cold start**, seconds until the last of five fresh prompts has its first token:
+
+| context | Strata 0.2.29 | vLLM qwen4 image | Basalt 8803663 | Basalt, `--kv-resident 262144` | **ours** |
+|---|---|---|---|---|---|
+| 32K | 67 | 6 | 5 | 5 | 5 |
+| 64K | 155 | 13 | 9 | 10 | 10 |
+| 128K | 424 | 27 | 18 | 19 | 19 |
+| 256K | 1297 | 80 | 41 | 42 | 42 |
+| 512K | not run | does not fit | 89 | 91 | 91 |
+
+- **512K:** ours fastest (150 vs 134 and 96). vLLM: refused at start - one 512K request needs 5.44 GiB of KV, 3.6 GiB
+  is left after its 23.2 GiB model ([log](../results/suite/vllm-512k-does-not-fit/server.log)); it ran with
+  `--max-model-len 278528`, 313,103 tokens of KV in total, so from 128K it serves agents in turns (11 preemptions).
+  Strata not run at 512K: at 468K it decoded about 1 tok/s.
+- **256K: ours is slower than both Basalts.** `--kv-resident 262144` puts each agent's cells past 262,144 in RAM; at
+  256K plus 2048 out every agent crosses that line by a little and pays for the streamed path, which Basalt without
+  the flag never uses at that size (its KV still fits the card). Below that the three are within noise.
+- The 512K point here (C512K, median 196 / slowest 176) and S5 above (214 / 191) are the same scenario in two runs:
+  the spread between runs is about 10%.
+- Folders: `basalt-8803663-1797113984`, `basalt-8803663-kvres262k-1797113748`, `ours-e1-c2-1797113508`, `strata-1797114244`, `vllm-1797113097`.
+
+## vLLM setup
+
+`vllm/vllm-openai:qwen4` (vLLM 0.1.dev26393+gf247de72b), checkpoint `RadixArk/Qwen4-35B-A3B-NVFP4` (modelopt NVFP4,
+43.7 GiB), the flags of this box's own vLLM service with one card: TP 1, fp8 KV and fp8 indexer KV, prefix caching,
+`--max-num-seqs 5`, `--gpu-memory-utilization 0.92`; the n-gram (PLE) table in pinned host RAM (vLLM's default).
+The image declares CUDA 13.2 and the driver is 13.1: run with `NVIDIA_DISABLE_REQUIRE=1`.
 
 ## The machine
 

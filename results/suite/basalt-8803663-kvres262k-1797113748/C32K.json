@@ -1,0 +1,17 @@
+{
+  "label": "basalt-8803663-kvres262k-C32K",
+  "concurrency": 5,
+  "prompt_tokens_approx": 38550,
+  "max_tokens": 2048,
+  "wall_s": 7.54,
+  "ok": 5,
+  "failed": 0,
+  "total_out_tokens": 9921,
+  "aggregate_tok_s": 1316.2,
+  "per_stream_tok_s_median": 277.9,
+  "per_stream_tok_s_min": 249.9,
+  "per_stream_tok_s_max": 289.3,
+  "prompt_tokens_median": 32783,
+  "ttft_s_median": 0.08,
+  "ttft_s_max": 0.1
+}

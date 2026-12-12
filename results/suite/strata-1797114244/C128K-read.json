@@ -1,0 +1,14 @@
+{
+  "label": "strata-C128K-read",
+  "concurrency": 5,
+  "prompt_tokens_approx": 154202,
+  "max_tokens": 1,
+  "wall_s": 424.04,
+  "ok": 5,
+  "failed": 0,
+  "total_out_tokens": 5,
+  "aggregate_tok_s": 0.0,
+  "prompt_tokens_median": 131278,
+  "ttft_s_median": 254.85,
+  "ttft_s_max": 423.87
+}

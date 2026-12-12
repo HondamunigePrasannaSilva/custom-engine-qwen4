@@ -1,0 +1,17 @@
+{
+  "label": "ours-e1-c2-C256K",
+  "concurrency": 5,
+  "prompt_tokens_approx": 308404,
+  "max_tokens": 2048,
+  "wall_s": 11.49,
+  "ok": 5,
+  "failed": 0,
+  "total_out_tokens": 9800,
+  "aggregate_tok_s": 852.8,
+  "per_stream_tok_s_median": 189.5,
+  "per_stream_tok_s_min": 176.0,
+  "per_stream_tok_s_max": 206.8,
+  "prompt_tokens_median": 262286,
+  "ttft_s_median": 0.41,
+  "ttft_s_max": 0.48
+}
