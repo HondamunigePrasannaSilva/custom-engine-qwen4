@@ -5,9 +5,10 @@
 **5 concurrent agents, 512K context each, 100-150 tok/s per agent.**
 That is **500-750 tok/s aggregate**.
 
-## Measured on this box (native/apps/bench, Phase 1)
+## Measured on this box (Phase 1 probe)
 
-`qwen4-bench` is built by the private toolchain and run on an idle RTX 5090:
+Measured by `qwen4-bench`, a Phase 1 probe since removed with the `native/` skeleton when the
+engine moved to the Basalt extract (it is in git history at `dec11c9`). On an idle RTX 5090:
 
 ```
 gpu              NVIDIA GeForce RTX 5090 (sm_120, 33.7 GB)

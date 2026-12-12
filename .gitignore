@@ -1,11 +1,26 @@
-build/
-native/build*/
+# build output (Basalt writes its binaries to /bin)
+build*/
+/bin/
+compile_commands.json
+*.o
+*.so
+# private toolchain (scripts/install.sh)
 .cuda-toolkit/
 .tools/
 .run/
-models/
+# weights and packs live outside the repo
+/models/
+/packs/
+/pack/
+/mtp/
+# runtime and profiling
+logs/
+*.log
+*.nsys-rep
+*.ncu-rep
+/.ccache/
+# python
 __pycache__/
+.pytest_cache/
 *.pyc
-*.o
-*.so
-compile_commands.json
+/.venv/

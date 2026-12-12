@@ -30,9 +30,10 @@ KV cost per token (all 10 layers, measured against Strata's published table):
 
 At 512K and int8: **5.16 GiB per sequence**. Five slots = 25.8 GiB.
 
-## Pieces with no equivalent in the Inkling engine
+## What makes it different
 
-These are the real work. None of them exist in `inkling-src/native/src/kernels`.
+Each is implemented in the Basalt extract under `src/models/qwen4exp/` (see
+[architecture/](architecture/) for Basalt's own design notes).
 
 1. **Hyper-connections** — `hc_count` 4, `hc_lowrank` 256, `output_gate_type` sigmoid.
    Four residual streams mixed low-rank-gated per layer. (This is also precisely the
@@ -55,18 +56,15 @@ These are the real work. None of them exist in `inkling-src/native/src/kernels`.
    `partial_rotary_factor` 0.25.
 7. **Vision tower** — multimodal; optional for a text-first v1.
 
-## Reusable from ingine
+## Where it lives in this tree
 
-| area | reuse |
+| piece | location |
 |---|---|
-| `src/serve/` | OpenAI-compatible HTTP server, SSE streaming — near-direct reuse |
-| `src/text/` | chat templating, jinja, tokenizer plumbing — needs Qwen4 pre-type |
-| `src/core/` | allocator, CUDA stream/graph plumbing, logging |
-| `native/cmake`, build presets, CUDA toolkit bootstrap | direct reuse |
-| `src/kernels/dense/gemv.cu` | pattern reusable; shapes differ |
-| `src/kernels/moe/moe.cu` | **pattern** reusable, but 256x8 routing differs from Inkling |
-| `src/kernels/attn/attn.cu` | only for the 10 full-attention layers, and QSA changes the read set |
-| `src/kernels/draft/` | drafter scaffolding; MTP head itself is new |
-
-Rough split: serving/text/core/build reuse well (~5k LOC). The kernel layer
-(~10.5k LOC in ingine) is substantially new work for this architecture.
+| model adapter, flags, load | `src/models/qwen4exp/` (`adapter.cpp`, `load/`) |
+| decode and verify windows, MTP | `src/models/qwen4exp/decode/` |
+| prompt path | `src/models/qwen4exp/prefill/`, `src/prefill/` |
+| kernels | `src/models/qwen4exp/kernels/`, `src/kernels/` |
+| n-gram table (PLE) | `src/ngram/` |
+| KV pool, conversation store, loader | `src/core/` |
+| server (OpenAI + Anthropic API) | `serve/` |
+| checkpoint to pack | `tools/convert/` (`arch/qwen4exp.py`, `checkpoint.py`) |

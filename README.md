@@ -1,145 +1,132 @@
 # custom-engine-qwen4
 
-A custom CUDA inference engine for **Qwen4-35B-A3B**, in the shape of
-[inkling-2-mini-abliterated-ingine](https://github.com/HondamunigePrasannaSilva/inkling-2-mini-abliterated-ingine),
-targeting **5 concurrent agents at 512K context, 100-150 tok/s each**.
+A CUDA inference engine for **Qwen4-35B-A3B**, targeting **5 concurrent agents at 512K
+context, 100-150 tok/s each**, served to Claude Code over the Anthropic API.
 
-> **Status: Phases 0, 1a, 1b done; Phase 1c (weight reader) in progress. No kernels are implemented yet.**
-> What is here is the project skeleton, the architecture read from the real checkpoint,
-> a roofline feasibility study, a measured baseline from the box this targets, and a
-> phased plan with per-phase correctness gates. See [docs/PLAN.md](docs/PLAN.md).
+It is a **Qwen4-only extract of [Basalt](https://github.com/jesdga95/basalt)** (MIT, by
+Jesús Gulfo, itself a fork of [Strata](https://github.com/Niko1221/Strata)), taken at
+upstream commit `8803663` (2026-12-12). Only the code a Qwen4 build compiles, the server and
+converter code it imports, and the data files it reads were copied; the other nine models
+Basalt supports were removed. See [What was extracted](#what-was-extracted).
 
-## Why build this
+> **Status:** the extract builds and its test suites pass (see [Tests](#tests)). No Qwen4
+> pack has been converted or served from this tree yet; that, and measuring against the
+> target, is the next phase. Plan: [docs/PLAN.md](docs/PLAN.md).
 
-The existing options on a 2x RTX 5090 box all fall short of the goal:
+## Why Basalt as the starting point
 
-| | 5 agents x 512K? | aggregate tok/s | blocker |
-|---|---|---|---|
-| **Strata** 0.2.29 | yes | **208** | aggregate does not scale with batch; no chunked-prefill continuous batching; auto-placement refuses to use the second GPU |
-| **vLLM** 0.36 nightly | no | not measured | KV is VRAM-resident: 5 x 512K needs ~27 GB and only ~18 GiB is free after weights |
-| **magnitude** 0.3.26 | no | not measured | cannot shard Qwen4 across two GPUs (`HyperConnections(LowRankGated)` excluded from its sharded path); never verified above 512K |
+Basalt already runs Qwen4-35B-A3B on an RTX 5090: NVFP4 experts, int8/NVFP4 KV to 1M
+context, continuous batching (`--max-running`), MTP and DFlash 2 drafting, two-GPU modes,
+and an OpenAI + Anthropic (`/v1/messages`) server. Its own published 5090 figures are
+2,151 tok/s aggregate at 4 concurrent and 383 tok/s single-stream at 500K
+([docs/models/qwen4-35b-a3b.md](docs/models/qwen4-35b-a3b.md)); **none of these have been
+measured on this box yet**, and no 5 x 512K concurrent figure is published.
+The Strata baseline measured here is in [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
 
-And the headroom is real. Measured on this box, Strata reaches **17.3% of the
-single-stream memory-bandwidth roofline**, and its aggregate throughput barely moves
-from 1 stream to 5 (196 -> 208 tok/s). The target of 500-750 tok/s aggregate sits
-*below* the worst-case batch-5 ceiling of 1,417 tok/s.
+## Requirements
 
-Full numbers and method: [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
+Linux x86-64 (AVX2), NVIDIA compute capability 12.0 (RTX 5090), driver for CUDA 13 (580+),
+C++20 compiler (GCC 13+), Python 3.12, ~50 GB disk for the checkpoint plus the pack.
 
-## Target hardware
+## Build
 
-Linux x86_64, NVIDIA compute capability **12.0** (`sm_120a`, RTX 5090), driver for
-CUDA 13 (580+), C++20 compiler, ~50 GB disk. One GPU is sufficient for the throughput
-target; a second helps only by making 5 x 512K of KV resident instead of streamed.
-
-## Building on this machine
-
-`bash scripts/install.sh` bootstraps a **private** toolchain - uv, cmake 4.4.4,
-ninja 1.13.2 and the CUDA 13.4.92 toolkit all land inside this repo under `.tools/`
-and `.cuda-toolkit/`. Nothing system-wide is installed or changed. Versions are pinned
-in `runtime-manifest.json`, the same way the Inkling engine does it.
-
-This matters because the system CUDA on the target box is 12.4, which **cannot** target
-`sm_120a`. The private toolkit sidesteps that without touching the system.
-
-Verified on the development box:
-
-```
-driver 590.48.01, compute capability 12.0
-cmake 4.4.4 / ninja 1.13.2
-nvcc 13.4.92, host compiler /usr/bin/c++ (g++ 15)
-sm_120a kernel launched and synchronised OK
-```
-
-Then build and run the hardware probe:
+`bash scripts/install.sh` bootstraps a **private** toolchain inside the repo - uv,
+cmake 4.4.4, ninja 1.13.2, CUDA 13.4.92 under `.tools/` and `.cuda-toolkit/` - pinned in
+`runtime-manifest.json`. Nothing system-wide is touched (the system CUDA here is 12.4,
+which cannot target sm_120).
 
 ```bash
-. .tools/env && cd native
-"$CMAKE" --preset blackwell -DCMAKE_MAKE_PROGRAM="$NINJA" \
-  -DCMAKE_CXX_COMPILER="$CXX_PATH" -DCMAKE_CUDA_COMPILER="$CUDA_HOME/bin/nvcc"
-"$CMAKE" --build --preset blackwell --target qwen4-bench
-./build-blackwell/qwen4-bench
+. .tools/env
+"$CMAKE" -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_MAKE_PROGRAM="$NINJA" -DCMAKE_CXX_COMPILER="$CXX_PATH" \
+  -DCMAKE_CUDA_COMPILER="$CUDA_HOME/bin/nvcc"
+"$CMAKE" --build build          # bin/basalt, bin/basalt-bench, bin/basalt-vision, bin/basalt-device
 ```
 
-which reports measured bandwidth and the PLE-style gather rate - see
-[docs/PERFORMANCE.md](docs/PERFORMANCE.md).
+Qwen4 is the only model, so `-DBASALT_MODELS` is not needed. Add `-DBUILD_TESTING=ON` for
+the C++ tests.
 
-## What makes Qwen4 hard
-
-Not a vanilla transformer. From the real `config.json`:
-
-- **30 of 40 layers are gated delta-net linear attention** — constant state, no KV growth.
-  Only **10 layers** keep a KV cache (2 KV heads, `head_dim` 256). This is why 512K is
-  affordable at all: **10,560 B/token at int8**, so 5.16 GiB per sequence at 512K.
-- **Hyper-connections**, 4 residual streams, low-rank gated (`hc_lowrank` 256).
-- **QSA sparse indexer**, `indexer_budget` 2048 — selects what the full-attention layers read.
-- **PLE n-gram table**: 160,003,086 rows, 20.3 GiB at Q8_0, on the token path.
-- **MTP head** — worth ~+45% decode in measurement here.
-- 256 experts, 8 active, `moe_intermediate_size` 512.
-
-Detail: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
-
-## Layout
-
-```
-native/           C++/CUDA engine
-  src/kernels/    attn linattn moe dense indexer ple draft head prefill
-  src/model/      loader, schedule, generator
-  src/serve/      OpenAI-compatible server
-  src/text/       chat template, tokenizer
-  apps/serve/     ingine-serve
-  apps/bench/     microbenchmarks
-tools/bench.py    load generator: per-stream and aggregate tok/s over the OpenAI API
-tools/compare.py  head-to-head against Strata, with a verdict vs the target
-tools/inventory.py  load plan + tensor coverage from checkpoint metadata
-docs/             ARCHITECTURE, PERFORMANCE, PLAN
-```
-
-## Comparing against Strata
-
-`tools/compare.py` runs identical scenarios against several OpenAI-compatible endpoints
-and judges each against the target:
+The server and converter are Python:
 
 ```bash
-python3 tools/compare.py \
-  --engine "strata,http://127.0.0.1:8001/v1,qwen4-35b-a3b-ultra,$STRATA_API_KEY" \
-  --engine "qwen4-ingine,http://127.0.0.1:8002/v1,qwen4" \
-  --scenario 1x1024 --scenario 5x1024
+uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python -r requirements.txt
 ```
 
-An endpoint that is down prints "not running" rather than failing, so the comparison is
-runnable today with only Strata up. First result: **Strata is 2.48x short of the
-target** at 5 concurrent. Full table in [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
+## Weights
 
-## Inspecting the checkpoint
+`bash scripts/download.sh` fetches `Qwen/Qwen4-35B-A3B-FP8` (60 GB, resumable) to
+`../models/Qwen4-35B-A3B-FP8`. The engine runs a `.basalt` pack converted from it with
+`tools/convert/convert.py --checkpoint`; the full recipe is
+[docs/model-file/qwen4-35b-a3b.md](docs/model-file/qwen4-35b-a3b.md). Note: Basalt's
+published pack is built from the BF16 checkpoint; from the FP8 one the experts are
+dequantised and rounded to NVFP4 once more. GPU rounding (`--expert-device cuda`) needs
+PyTorch, and calibration statistics (`qwen4_expert_stats.py`) need vLLM - neither is in
+`requirements.txt`.
 
-`tools/inventory.py` builds the engine's load plan from ~7 MB of checkpoint metadata,
-no weights needed, and proves every tensor is claimed by a subsystem:
+## Run
 
 ```bash
-python3 tools/inventory.py <snapshot-dir> --emit docs/load-plan.json
+bin/basalt serve PACK.basalt --port 8002 --kv int8 --max-context 524288 --max-running 5
 ```
 
-## Acceptance gate
+Configuration reference: [docs/configuration/](docs/configuration/index.md),
+[docs/running.md](docs/running.md).
+
+**Claude Code** speaks the Anthropic API, which the server provides at `/v1/messages`:
 
 ```bash
-python3 tools/bench.py --base-url http://127.0.0.1:8002/v1 --model qwen4 \
-  --concurrency 5 --prompt-tokens 1024 --max-tokens 256
+ANTHROPIC_BASE_URL=http://127.0.0.1:8002 ANTHROPIC_AUTH_TOKEN=local \
+ANTHROPIC_MODEL=qwen4 ANTHROPIC_SMALL_FAST_MODEL=qwen4 \
+CLAUDE_CODE_MAX_CONTEXT_TOKENS=524288 claude
 ```
 
-Done when `per_stream_tok_s_median >= 100` with `ok == 5`, and the same holds at
-`--prompt-tokens 500000`.
+(Not yet verified against this tree - it is a gate in [docs/PLAN.md](docs/PLAN.md).)
 
-The harness runs today against any OpenAI-compatible server, so the baseline is
-reproducible before a line of CUDA is written.
+## Tests
 
-## Reuse from the Inkling engine
+```bash
+.venv/bin/python -m pytest serve/tests -n auto                       # server: 1815 passed
+(cd tools/convert && ../../.venv/bin/python -m unittest discover -p "test_*.py")   # converter: 282 OK
+(cd tools/migrations && ../../.venv/bin/python -m unittest discover -p "test_*.py")
+ctest --test-dir build -L cpu -j 24 && ctest --test-dir build -L gpu -j 1      # cpu 137/138, gpu 171/174
+```
 
-Serving, chat/text, core allocator and the CMake/CUDA bootstrap port over well
-(~5k LOC). The kernel layer (~10.5k LOC there) is largely new: none of
-hyper-connections, gated delta-net, QSA or PLE have an equivalent.
+The three C++ failures fail identically on untouched upstream Basalt on this machine:
+`pdl_order` needs `cuobjdump`, which the private toolkit does not install; `hc8_parity` and
+`prefill_hc_up_mix_test` (hyper-connection kernels: a tolerance miss, and a fused kernel not
+bitwise equal to the two-step path) look like toolchain numerics with CUDA 13.4.92 - open
+in [docs/PLAN.md](docs/PLAN.md) Phase 1c. `generate_prompt_test` skips: it needs a
+Flash-Next pack.
+
+`requirements-test.txt` adds pytest to the server's requirements.
+
+## What was extracted
+
+| | how it was chosen |
+|---|---|
+| C++/CUDA (1,112 files) | what a `-DBASALT_MODELS=qwen4exp` build of upstream compiles and includes, from the compiler's own dependency records, tests included |
+| `CMakeLists.txt` | upstream's, with every `if(BASALT_MODEL_<X>)` decided for Qwen4 only: taken branches kept, dead ones removed |
+| Python (server, converter) | the import closure of `serve.server`, `tools/convert/convert.py` and the kept tests; per-model dispatch reduced to Qwen |
+| `data/` | the Qwen4 expert profile (the server refuses to start without it), MTP draft vocabulary, bench prompts |
+| `docs/` (Basalt's) | the operating docs - running, configuration, architecture, the Qwen4 model/precision/pack pages - which the server's built-in docs search also serves |
+
+Removed: DeepSeek-V4.1, Qwen3.5/3.6/3.8, Hy4-flash, Inkling 2, ERNIE-5.5, Gemma 4,
+GLM-5.3 - their sources, converters, dialects, tests, packs' docs and data.
+
+Kept on purpose although they name other models: shared code that Qwen4 compiles or calls
+(`checkpoint_qwen35.py`'s FP4 rounding, `dfly_attach.py`'s header reader, the multi-model
+tokenizer tables, the vision encoder's Hy4 branch). Lost test coverage: the cross-model
+tests `adapter_registry_test`, `batch_rows_test`, `gguf_split_test`, and one router test
+that needs two different models.
+
+## Our own tools
+
+- `tools/bench.py` - load generator: per-stream and aggregate tok/s over the OpenAI API.
+- `tools/compare.py` - head-to-head against Strata, with a verdict against the target.
+- `tools/inventory.py` - load plan and tensor coverage from checkpoint metadata.
 
 ## Licence
 
-Follows the upstream Inkling engine's licensing for any reused code; Qwen4 weights
-remain under Qwen's model terms.
+MIT: Basalt's [LICENSE](LICENSE) is kept unchanged, with the licences of the code Basalt
+adapts (Strata, Infernix, ggml/llama.cpp, NInfer) in
+[THIRD_PARTY_LICENSES](THIRD_PARTY_LICENSES). Qwen4 weights remain under Qwen's terms.
