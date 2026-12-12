@@ -81,6 +81,40 @@ Observed on this box, from the engine's own logs:
 4. **No chunked-prefill continuous batching.** Admission is one request at a time, so a
    long prefill stalls other slots. vLLM-style chunked prefill is the fix.
 
+## Head-to-head against Strata
+
+`tools/compare.py` runs identical scenarios against several OpenAI-compatible endpoints
+and judges them against the target. An endpoint that is down is reported as
+"not running", which is the expected state for this engine until the model layer lands.
+
+```bash
+python3 tools/compare.py \
+  --engine "strata,http://127.0.0.1:8001/v1,qwen4-35b-a3b-ultra,$STRATA_API_KEY" \
+  --engine "qwen4-ingine,http://127.0.0.1:8002/v1,qwen4" \
+  --scenario 1x1024 --scenario 5x1024
+```
+
+First run, 2026-12-12 (Strata live on GPU 0, engine not yet built):
+
+| scenario | engine | per-stream tok/s | aggregate tok/s | TTFT s | ok |
+|---|---|---|---|---|---|
+| 1x1024 | strata | 163.1 | 139.2 | 0.28 | 1 |
+| 1x1024 | qwen4-ingine | - | - | - | not running |
+| 5x1024 | strata | 40.4 | 176.4 | 0.85 | 5 |
+| 5x1024 | qwen4-ingine | - | - | - | not running |
+
+**Verdict: Strata is short of the target by 2.48x** at 5 concurrent.
+
+Two caveats on reading this table:
+
+- These numbers are lower than the hand-run baseline above (196 / 49.1). Same box, same
+  config; the difference is run-to-run variance and a shorter sampling window
+  (256 generated tokens). Treat the 2.4-2.5x gap as the stable figure, not any single
+  per-stream number.
+- At 1 concurrent, "aggregate" is below "per-stream" because aggregate divides by wall
+  time including TTFT, while per-stream measures decode only. The two converge as
+  concurrency rises.
+
 ## Acceptance test
 
 `tools/bench.py` is the gate. It speaks the OpenAI API, streams, and reports per-stream

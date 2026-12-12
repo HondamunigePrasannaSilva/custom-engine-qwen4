@@ -1,0 +1,34 @@
+{
+  "strata|1x1024": {
+    "label": "strata",
+    "concurrency": 1,
+    "prompt_tokens_approx": 1024,
+    "max_tokens": 256,
+    "wall_s": 1.84,
+    "ok": 1,
+    "failed": 0,
+    "total_out_tokens": 256,
+    "aggregate_tok_s": 139.2,
+    "per_stream_tok_s_median": 163.1,
+    "per_stream_tok_s_min": 163.1,
+    "per_stream_tok_s_max": 163.1,
+    "ttft_s_median": 0.28,
+    "ttft_s_max": 0.28
+  },
+  "strata|5x1024": {
+    "label": "strata",
+    "concurrency": 5,
+    "prompt_tokens_approx": 1024,
+    "max_tokens": 256,
+    "wall_s": 7.26,
+    "ok": 5,
+    "failed": 0,
+    "total_out_tokens": 1280,
+    "aggregate_tok_s": 176.4,
+    "per_stream_tok_s_median": 40.4,
+    "per_stream_tok_s_min": 38.2,
+    "per_stream_tok_s_max": 43.7,
+    "ttft_s_median": 0.85,
+    "ttft_s_max": 1.41
+  }
+}

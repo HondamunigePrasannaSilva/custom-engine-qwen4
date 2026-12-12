@@ -89,8 +89,35 @@ native/           C++/CUDA engine
   src/text/       chat template, tokenizer
   apps/serve/     ingine-serve
   apps/bench/     microbenchmarks
-tools/bench.py    acceptance gate: per-stream and aggregate tok/s over the OpenAI API
+tools/bench.py    load generator: per-stream and aggregate tok/s over the OpenAI API
+tools/compare.py  head-to-head against Strata, with a verdict vs the target
+tools/inventory.py  load plan + tensor coverage from checkpoint metadata
 docs/             ARCHITECTURE, PERFORMANCE, PLAN
+```
+
+## Comparing against Strata
+
+`tools/compare.py` runs identical scenarios against several OpenAI-compatible endpoints
+and judges each against the target:
+
+```bash
+python3 tools/compare.py \
+  --engine "strata,http://127.0.0.1:8001/v1,qwen4-35b-a3b-ultra,$STRATA_API_KEY" \
+  --engine "qwen4-ingine,http://127.0.0.1:8002/v1,qwen4" \
+  --scenario 1x1024 --scenario 5x1024
+```
+
+An endpoint that is down prints "not running" rather than failing, so the comparison is
+runnable today with only Strata up. First result: **Strata is 2.48x short of the
+target** at 5 concurrent. Full table in [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
+
+## Inspecting the checkpoint
+
+`tools/inventory.py` builds the engine's load plan from ~7 MB of checkpoint metadata,
+no weights needed, and proves every tensor is claimed by a subsystem:
+
+```bash
+python3 tools/inventory.py <snapshot-dir> --emit docs/load-plan.json
 ```
 
 ## Acceptance gate

@@ -20,11 +20,21 @@ small shapes, compared tensor-by-tensor. This mirrors `inkling-src/tools/inkling
   90 B scattered row gather.
 - **Gate met:** an `sm_120a` kernel builds and runs on the box; 1700 GB/s measured.
 
-## Phase 1b - weights and loader
-- `.safetensors` reader for the FP8 checkpoint (`Qwen/Qwen4-35B-A3B-FP8`).
-- Quantise to the engine's weight format; dump a layout manifest.
-- No kernels yet: verify shapes/dtypes against `config.json`.
-- **Gate:** every tensor accounted for, sizes match the 40-layer schedule.
+## Phase 1b - load plan from checkpoint metadata (done)
+- `tools/inventory.py` reads `config.json` + `model.safetensors.index.json` and proves
+  every tensor is claimed by a subsystem the engine knows how to build.
+- Needs only ~7 MB of metadata, not the 60 GB of weights.
+- **Gate met:** 64,361 tensors in 33 shards, all claimed; `layer_types` verified against
+  the weights (10 full attention at 3,7,...,39; 30 linear).
+- It immediately found a real gap: a trunk-level `hyper_connection_mixer`
+  (`hc_norm`, `input_mix_weight_down/up`) distinct from the 40 per-layer
+  hyper-connections. Missing it would corrupt every output silently.
+- Output: `docs/load-plan.json`.
+
+## Phase 1c - safetensors reader
+- Actually read the FP8 shards and quantise to the engine's weight format.
+- Requires the 60 GB download; blocked on that, not on design.
+- **Gate:** tensor shapes and dtypes match the plan emitted by Phase 1b.
 
 ## Phase 2 - dense path, one full-attention layer
 - `kernels/dense/gemv` for hidden 2048, and the GQA attention for `head_dim` 256,
