@@ -16,8 +16,8 @@ report). Box: 2x RTX 5090 (only GPU 0 used), Threadripper 7960X, 123 GB RAM.
 | scenario | file | ours, per agent median / min | Strata, per agent median / min |
 |---|---|---:|---:|
 | 5 x ~900-token prompts, 1K out | `*/5x1k.json` | **380 / 297 tok/s** (1,164 aggregate) | 39.5 / 38.5 tok/s (188 aggregate) |
-| 5 x 468K, contexts read, all decoding, 2K out | `*/5x468k-steady.json` | **149 / 124 tok/s** (520 aggregate) | (running) |
-| 5 x 468K cold, prompts read one after another | `ours/5x468k-cold.json` | first token 15-83 s | (running) |
+| 5 x 468K, contexts read, all decoding, 2K out | `*/5x468k-steady.json` | **149 / 124 tok/s** (520 aggregate), first token 3.1 s | 1.1 / 0.6 tok/s (1.9 aggregate), first token 1,189 s median; 1 of 5 returned nothing; 54 min |
+| 5 x 468K cold, prompts read one after another | `*/5x468k-cold.json` | first token 49 s median, **83 s** last | 845 s median, **1,405 s** last |
 
 In `5x468k-cold.json` the per-agent figure (27 tok/s median) counts the time an agent waited while the others' prompts
 were read; the server's own generation rates for that run were 99-181 tok/s (`s1..s5 done` lines below).
@@ -42,3 +42,7 @@ steady s1 done  pp=468171/468167c 0.1s  tg=2048 155.1t/s acc=68% dl=2.8  ttft=1.
 
 Commands: [docs/PERFORMANCE.md](../../docs/PERFORMANCE.md). From now on runs come from `scripts/bench_suite.sh`, which
 writes into `results/suite/`.
+
+Strata at 5 x 468K: it could not keep the five contexts it had just read on one card, so the decode run read most of
+them again (its log shows the prompt being re-read) while the others answered at 1-4 tok/s; one request ended with no
+output. The cold run's per-request prompt rate was ~2,600 tok/s against ours ~29,000.

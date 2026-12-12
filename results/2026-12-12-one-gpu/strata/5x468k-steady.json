@@ -1,0 +1,20 @@
+{
+  "label": "strata-gpu0-5x500k-steady",
+  "concurrency": 5,
+  "prompt_tokens_approx": 550000,
+  "max_tokens": 2048,
+  "wall_s": 3254.05,
+  "ok": 4,
+  "failed": 1,
+  "total_out_tokens": 6058,
+  "aggregate_tok_s": 1.9,
+  "per_stream_tok_s_median": 1.1,
+  "per_stream_tok_s_min": 0.6,
+  "per_stream_tok_s_max": 3.4,
+  "prompt_tokens_median": 468171,
+  "ttft_s_median": 1188.96,
+  "ttft_s_max": 2585.4,
+  "errors": [
+    null
+  ]
+}
