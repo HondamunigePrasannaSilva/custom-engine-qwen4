@@ -1,0 +1,77 @@
+# Build plan
+
+Honest scope note: the kernel layer below is **weeks of specialist CUDA work**, not an
+afternoon. It is laid out in dependency order so each phase is independently testable
+against a reference, and so the project can be abandoned cheaply if a phase misses.
+
+Reference for correctness at every phase: the HF `transformers` implementation
+(`Qwen4MoeForConditionalGeneration`, `transformers>=5.26.0.dev0`) run on CPU/BF16 for
+small shapes, compared tensor-by-tensor. This mirrors `inkling-src/tools/inkling_ref.py`.
+
+## Phase 0 - skeleton and harness (done)
+- Project tree, build presets, `tools/bench.py` acceptance gate.
+- `docs/ARCHITECTURE.md` from the real `config.json`.
+- Baseline numbers recorded in `docs/PERFORMANCE.md`.
+
+## Phase 1 - weights and loader
+- `.safetensors` reader for the FP8 checkpoint (`Qwen/Qwen4-35B-A3B-FP8`).
+- Quantise to the engine's weight format; dump a layout manifest.
+- No kernels yet: verify shapes/dtypes against `config.json`.
+- **Gate:** every tensor accounted for, sizes match the 40-layer schedule.
+
+## Phase 2 - dense path, one full-attention layer
+- `kernels/dense/gemv` for hidden 2048, and the GQA attention for `head_dim` 256,
+  2 KV heads.
+- mRoPE with `mrope_section` [11,11,10], `partial_rotary_factor` 0.25.
+- **Gate:** logits match the HF reference within tolerance for a 1-layer slice.
+
+## Phase 3 - hyper-connections
+- 4 residual streams, `hc_lowrank` 256, sigmoid output gate.
+- **Gate:** 4-layer slice matches reference. This is a correctness cliff - get it wrong
+  and everything downstream drifts silently.
+
+## Phase 4 - gated delta-net linear attention (30 of 40 layers)
+- Recurrent state, fp32 SSM, conv kernel 4, 16 K-heads / 32 V-heads at 128 dim.
+- **Gate:** full 40-layer forward matches reference; this is where most of the model is.
+
+## Phase 5 - MoE, 256 experts x 8 active
+- Routed GEMV with `moe_intermediate_size` 512 plus the shared expert.
+- **This is the throughput phase.** Design for batch from the start: one weight pass must
+  serve all active slots, or the aggregate stays flat like the baseline (196 -> 208).
+- **Gate:** `bench.py --concurrency 5` aggregate > 400 tok/s at 1K context.
+
+## Phase 6 - PLE n-gram table
+- 160M rows, 90 B each, 20.3 GiB at Q8_0.
+- Hot rows resident in VRAM, cold fetches batched and overlapped with compute.
+- Do **not** mlock the whole table (see PERFORMANCE.md - 5.7x regression).
+- **Gate:** no regression in aggregate tok/s with PLE enabled.
+
+## Phase 7 - QSA sparse indexer
+- `indexer_budget` 2048, compress ratio 4. Cuts what the 10 full-attention layers read,
+  which is what keeps 512K affordable.
+- **Gate:** needle-in-haystack correct at 32K, 128K, 512K.
+
+## Phase 8 - KV cache, 5 slots at 512K
+- int8 KV, 5.16 GiB per slot at 512K. Five slots = 25.8 GiB.
+- On one 32 GB card this must stream; across two cards it can be resident.
+- **Gate:** 5 slots x 512K allocated, no OOM, needle correct per slot.
+
+## Phase 9 - MTP drafter
+- 1 layer, measured worth ~+45% decode on the baseline (133 -> 191 tok/s).
+- Per-slot draft verification in the batch window.
+- **Gate:** per-stream >= 100 tok/s at 5 concurrent. **This is the project target.**
+
+## Phase 10 - serving
+- Reuse ingine's OpenAI-compatible server and SSE streaming.
+- Chunked-prefill continuous batching so a long prompt does not stall other slots.
+- Qwen4 chat template, `<think>` parsing, tool-call parsing.
+
+## Optional - two GPUs
+Not needed for the throughput target (see roofline), but a layer split across two cards
+makes 5 x 512K KV **resident** instead of streamed, which should lift deep-context decode
+above the baseline's 136.6 tok/s at 510K. Note the reference engines both fail here:
+Strata's auto-placement refuses to split a model that fits one card, and magnitude
+excludes `HyperConnections(LowRankGated)` from its sharded path entirely.
+
+## Optional - vision
+`Qwen4-35B-A3B-Vision`, 27 blocks, out 2048. Text-first is a valid v1.

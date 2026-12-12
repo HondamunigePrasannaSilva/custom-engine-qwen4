@@ -1,0 +1,29 @@
+{
+  "version": 6,
+  "configurePresets": [
+    {
+      "name": "blackwell",
+      "displayName": "RTX 5090 (sm_120a)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build-blackwell",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_CUDA_ARCHITECTURES": "120a"
+      }
+    },
+    {
+      "name": "ampere",
+      "displayName": "RTX 3090 / 4090 (sm_86, sm_89)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build-ampere",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_CUDA_ARCHITECTURES": "86;89"
+      }
+    }
+  ],
+  "buildPresets": [
+    { "name": "blackwell", "configurePreset": "blackwell" },
+    { "name": "ampere", "configurePreset": "ampere" }
+  ]
+}

@@ -1,0 +1,11 @@
+build/
+native/build*/
+.cuda-toolkit/
+.tools/
+.run/
+models/
+__pycache__/
+*.pyc
+*.o
+*.so
+compile_commands.json
