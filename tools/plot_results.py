@@ -29,20 +29,18 @@ RUNS = [
 ]
 
 
-def newest(label):
-    found = sorted((RES / "suite").glob(f"{label}-[0-9]*"), key=lambda p: int(p.name.rsplit("-", 1)[1]))
-    return found[-1] if found else None
-
-
 def load(label, scen):
-    """bench.py's JSON for a scenario, or None. Strata ran before the suite existed: its own folder and names."""
+    """bench.py's JSON for a scenario from the newest run of that label that has it, or None.
+    Strata's S1/S3/S4 ran before the suite existed: its own folder and names."""
+    runs = sorted((RES / "suite").glob(f"{label}-[0-9]*"), key=lambda p: int(p.name.rsplit("-", 1)[1]), reverse=True)
+    for d in runs:
+        if (d / f"{scen}.json").exists():
+            return json.loads((d / f"{scen}.json").read_text())
     if label == "strata":
         name = {"S1": "5x1k", "S4": "5x468k-steady", "S3": "5x468k-cold"}.get(scen)
         f = RES / "2026-12-12-one-gpu" / "strata" / f"{name}.json" if name else None
-    else:
-        d = newest(label)
-        f = d / f"{scen}.json" if d else None
-    return json.loads(f.read_text()) if f and f.exists() else None
+        return json.loads(f.read_text()) if f and f.exists() else None
+    return None
 
 
 def style(ax):
@@ -128,9 +126,81 @@ def kernel_plot():
     plt.close(fig)
 
 
+SWEEP = [32, 64, 128, 256, 512]
+MARKERS = {OURS: "o"}
+GRAY_STYLE = ["s", "^", "D", "v", "P"]   # every other engine: gray, told apart by marker and a name at the line's end
+
+
+def sweep_points(label, key, read):
+    xs, ys = [], []
+    for k in SWEEP:
+        d = load(label, f"C{k}K-read" if read else f"C{k}K")
+        v = d.get(key) if d else None
+        if v is not None:
+            xs.append(k); ys.append(v)
+    return xs, ys
+
+
+def sweep_plot(fname, title, key, read, ylabel, target=None, logy=False):
+    fig, ax = plt.subplots(figsize=(8.6, 4.6))
+    ends, gi = [], 0
+    for name, label, c in RUNS:
+        xs, ys = sweep_points(label, key, read)
+        if not xs:
+            continue
+        if c == OURS:
+            col, mk, lw, z = OURS, "o", 2.4, 3
+        else:
+            col, mk, lw, z = "#8a8a8a", GRAY_STYLE[gi % len(GRAY_STYLE)], 1.6, 2
+            gi += 1
+        ax.plot(xs, ys, color=col, marker=mk, markersize=7, linewidth=lw, zorder=z,
+                markeredgecolor="white", markeredgewidth=1.2)
+        ends.append([ys[-1], xs[-1], name, col])
+    # names at the right end, nudged apart so they never overlap
+    ends.sort()
+    lo, hi = ax.get_ylim()
+    if logy:
+        import math
+        pos = [math.log10(e[0]) for e in ends]; gap = (math.log10(hi) - math.log10(lo)) * 0.06
+    else:
+        pos = [e[0] for e in ends]; gap = (hi - lo) * 0.06
+    for i in range(1, len(pos)):
+        pos[i] = max(pos[i], pos[i - 1] + gap)
+    for (v, x, name, col), py in zip(ends, pos):
+        yv = 10 ** py if logy else py
+        ax.annotate(name, (x, v), xytext=(x * 1.08, yv), fontsize=9, va="center", color=INK,
+                    fontweight="bold" if col == OURS else "normal", annotation_clip=False)
+    ax.set_xscale("log", base=2)
+    ax.set_xticks(SWEEP, [f"{k}K" for k in SWEEP])
+    ax.set_xlim(28, 512 * 1.05)
+    if logy:
+        ax.set_yscale("log")
+    if target:
+        ax.axhline(target, color=INK, linestyle=(0, (3, 3)), linewidth=1)
+        ax.text(30, target, f"target {target} tok/s", fontsize=8, color=INK, va="bottom")
+    for sp in ("top", "right"):
+        ax.spines[sp].set_visible(False)
+    for sp in ("left", "bottom"):
+        ax.spines[sp].set_color(MUTED)
+    ax.tick_params(colors=MUTED, labelsize=9)
+    ax.yaxis.grid(True, color=GRID, linewidth=0.8); ax.set_axisbelow(True)
+    ax.set_xlabel("context per agent (5 agents at once)", fontsize=9, color=MUTED)
+    ax.set_ylabel(ylabel, fontsize=9, color=MUTED)
+    ax.set_title(title, loc="left", fontsize=11, color=INK, fontweight="bold", pad=10)
+    fig.subplots_adjust(right=0.74, left=0.09, top=0.88, bottom=0.12)
+    fig.savefig(OUT / fname, dpi=160, facecolor="white")
+    plt.close(fig)
+
+
 if __name__ == "__main__":
     OUT.mkdir(parents=True, exist_ok=True)
     decode_plot()
     cold_plot()
     kernel_plot()
+    sweep_plot("sweep_decode.png", "Decode speed per agent vs context, 5 agents, one RTX 5090",
+               "per_stream_tok_s_median", False, "tok/s per agent, median of 5 (higher is better)", target=TARGET)
+    sweep_plot("sweep_decode_slowest.png", "Slowest of 5 agents vs context, one RTX 5090",
+               "per_stream_tok_s_min", False, "tok/s, slowest agent (higher is better)", target=TARGET)
+    sweep_plot("sweep_cold_start.png", "Cold start vs context: 5 fresh prompts until the last first token",
+               "ttft_s_max", True, "seconds, log scale (lower is better)", logy=True)
     print("wrote", ", ".join(sorted(p.name for p in OUT.glob("*.png"))))

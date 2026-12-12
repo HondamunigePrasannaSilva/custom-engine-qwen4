@@ -7,6 +7,8 @@
 # The flags are those of the box's own vLLM service (/home/prasanna/vllm/docker-compose.yml) with one card instead
 # of two: --tensor-parallel-size 1, --max-num-seqs 5, --max-model-len 524288. The n-gram (PLE) table goes to pinned
 # host RAM by vLLM's default (EngramConfig.cpu_offload).
+# The image declares CUDA 13.2; this box's driver is 13.1. NVIDIA_DISABLE_REQUIRE=1 skips that check (CUDA minor-version
+# compatibility within 13.x), as the box's own vLLM service runs the same image on this driver.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 LABEL=$1; shift
@@ -16,7 +18,7 @@ NAME="bench-$LABEL"
 LOG="$ROOT/.run/serve-$LABEL.log"
 mkdir -p "$ROOT/.run"
 docker rm -f "$NAME" >/dev/null 2>&1 || true
-docker run -d --name "$NAME" --gpus '"device=0"' --ipc host --network host --ulimit memlock=-1 \
+docker run -d --name "$NAME" --runtime nvidia -e NVIDIA_VISIBLE_DEVICES=0 -e NVIDIA_DISABLE_REQUIRE=1 --ipc host --network host --ulimit memlock=-1 \
   -e HF_HUB_OFFLINE=1 -e VLLM_ENGINE_READY_TIMEOUT_S=3600 -v "$MODEL_DIR":/model:ro \
   vllm/vllm-openai:qwen4 --model /model --served-model-name qwen4 --trust-remote-code \
   --tensor-parallel-size 1 --max-model-len 524288 --max-num-seqs 5 --gpu-memory-utilization 0.92 \
