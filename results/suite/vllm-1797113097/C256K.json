@@ -1,0 +1,17 @@
+{
+  "label": "vllm-C256K",
+  "concurrency": 5,
+  "prompt_tokens_approx": 308404,
+  "max_tokens": 2048,
+  "wall_s": 128.15,
+  "ok": 5,
+  "failed": 0,
+  "total_out_tokens": 8816,
+  "aggregate_tok_s": 68.8,
+  "per_stream_tok_s_median": 166.7,
+  "per_stream_tok_s_min": 29.2,
+  "per_stream_tok_s_max": 166.8,
+  "prompt_tokens_median": 262571,
+  "ttft_s_median": 68.21,
+  "ttft_s_max": 120.74
+}

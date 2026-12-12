@@ -1,0 +1,14 @@
+{
+  "label": "vllm-C64K-read",
+  "concurrency": 5,
+  "prompt_tokens_approx": 77101,
+  "max_tokens": 1,
+  "wall_s": 12.99,
+  "ok": 5,
+  "failed": 0,
+  "total_out_tokens": 5,
+  "aggregate_tok_s": 0.4,
+  "prompt_tokens_median": 65679,
+  "ttft_s_median": 9.42,
+  "ttft_s_max": 12.92
+}

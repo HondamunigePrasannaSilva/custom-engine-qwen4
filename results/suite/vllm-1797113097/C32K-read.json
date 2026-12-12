@@ -1,0 +1,14 @@
+{
+  "label": "vllm-C32K-read",
+  "concurrency": 5,
+  "prompt_tokens_approx": 38550,
+  "max_tokens": 1,
+  "wall_s": 6.38,
+  "ok": 5,
+  "failed": 0,
+  "total_out_tokens": 5,
+  "aggregate_tok_s": 0.8,
+  "prompt_tokens_median": 32871,
+  "ttft_s_median": 4.64,
+  "ttft_s_max": 6.34
+}

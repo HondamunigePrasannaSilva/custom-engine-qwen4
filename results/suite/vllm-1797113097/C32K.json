@@ -1,0 +1,17 @@
+{
+  "label": "vllm-C32K",
+  "concurrency": 5,
+  "prompt_tokens_approx": 38550,
+  "max_tokens": 2048,
+  "wall_s": 16.33,
+  "ok": 5,
+  "failed": 0,
+  "total_out_tokens": 9538,
+  "aggregate_tok_s": 584.1,
+  "per_stream_tok_s_median": 127.2,
+  "per_stream_tok_s_min": 124.3,
+  "per_stream_tok_s_max": 127.7,
+  "prompt_tokens_median": 32871,
+  "ttft_s_median": 0.26,
+  "ttft_s_max": 0.29
+}

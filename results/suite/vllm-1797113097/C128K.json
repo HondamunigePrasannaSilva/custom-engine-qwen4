@@ -1,0 +1,17 @@
+{
+  "label": "vllm-C128K",
+  "concurrency": 5,
+  "prompt_tokens_approx": 154202,
+  "max_tokens": 2048,
+  "wall_s": 52.42,
+  "ok": 5,
+  "failed": 0,
+  "total_out_tokens": 8708,
+  "aggregate_tok_s": 166.1,
+  "per_stream_tok_s_median": 140.8,
+  "per_stream_tok_s_min": 115.4,
+  "per_stream_tok_s_max": 167.7,
+  "prompt_tokens_median": 131351,
+  "ttft_s_median": 21.55,
+  "ttft_s_max": 45.31
+}

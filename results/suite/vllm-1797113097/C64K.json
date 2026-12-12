@@ -1,0 +1,17 @@
+{
+  "label": "vllm-C64K",
+  "concurrency": 5,
+  "prompt_tokens_approx": 77101,
+  "max_tokens": 2048,
+  "wall_s": 26.81,
+  "ok": 5,
+  "failed": 0,
+  "total_out_tokens": 9526,
+  "aggregate_tok_s": 355.3,
+  "per_stream_tok_s_median": 111.7,
+  "per_stream_tok_s_min": 111.4,
+  "per_stream_tok_s_max": 155.9,
+  "prompt_tokens_median": 65679,
+  "ttft_s_median": 0.18,
+  "ttft_s_max": 13.61
+}

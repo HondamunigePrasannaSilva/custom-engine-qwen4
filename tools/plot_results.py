@@ -32,10 +32,12 @@ RUNS = [
 def load(label, scen):
     """bench.py's JSON for a scenario from the newest run of that label that has it, or None.
     Strata's S1/S3/S4 ran before the suite existed: its own folder and names."""
-    runs = sorted((RES / "suite").glob(f"{label}-[0-9]*"), key=lambda p: int(p.name.rsplit("-", 1)[1]), reverse=True)
+    runs = [d for d in (RES / "suite").glob(f"{label}-*") if d.name[len(label) + 1:].isdigit()]
+    runs.sort(key=lambda d: int(d.name[len(label) + 1:]), reverse=True)
     for d in runs:
-        if (d / f"{scen}.json").exists():
-            return json.loads((d / f"{scen}.json").read_text())
+        f = d / f"{scen}.json"
+        if f.exists() and f.stat().st_size:   # an empty file is a run still in progress
+            return json.loads(f.read_text())
     if label == "strata":
         name = {"S1": "5x1k", "S4": "5x468k-steady", "S3": "5x468k-cold"}.get(scen)
         f = RES / "2026-12-12-one-gpu" / "strata" / f"{name}.json" if name else None
@@ -127,6 +129,8 @@ def kernel_plot():
 
 
 SWEEP = [32, 64, 128, 256, 512]
+# contexts an engine could not serve at all on one card (see results/suite/vllm-512k-does-not-fit/server.log)
+NOFIT = {"vllm": [512]}
 MARKERS = {OURS: "o"}
 GRAY_STYLE = ["s", "^", "D", "v", "P"]   # every other engine: gray, told apart by marker and a name at the line's end
 
@@ -135,7 +139,8 @@ def sweep_points(label, key, read):
     xs, ys = [], []
     for k in SWEEP:
         d = load(label, f"C{k}K-read" if read else f"C{k}K")
-        v = d.get(key) if d else None
+        v = (d.get("aggregate_tok_s") / 5 if d and d.get("aggregate_tok_s") else None) if key == "per_agent_incl_wait" \
+            else (d.get(key) if d else None)
         if v is not None:
             xs.append(k); ys.append(v)
     return xs, ys
@@ -143,6 +148,8 @@ def sweep_points(label, key, read):
 
 def sweep_plot(fname, title, key, read, ylabel, target=None, logy=False):
     fig, ax = plt.subplots(figsize=(8.6, 4.6))
+    if logy:
+        ax.set_yscale("log")
     ends, gi = [], 0
     for name, label, c in RUNS:
         xs, ys = sweep_points(label, key, read)
@@ -155,6 +162,11 @@ def sweep_plot(fname, title, key, read, ylabel, target=None, logy=False):
             gi += 1
         ax.plot(xs, ys, color=col, marker=mk, markersize=7, linewidth=lw, zorder=z,
                 markeredgecolor="white", markeredgewidth=1.2)
+        for k in NOFIT.get(label, []):
+            yb = ax.get_ylim()[0] if logy else 0
+            ax.plot([k], [yb], marker="x", color=col, markersize=8, markeredgewidth=2, clip_on=False, zorder=z)
+            ax.annotate(f"{name}: does not fit", (k, yb), xytext=(-6, 8), textcoords="offset points",
+                        ha="right", fontsize=8, color=INK)
         ends.append([ys[-1], xs[-1], name, col])
     # names at the right end, nudged apart so they never overlap
     ends.sort()
@@ -174,7 +186,11 @@ def sweep_plot(fname, title, key, read, ylabel, target=None, logy=False):
     ax.set_xticks(SWEEP, [f"{k}K" for k in SWEEP])
     ax.set_xlim(28, 512 * 1.05)
     if logy:
-        ax.set_yscale("log")
+        ticks = [t for t in (1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000) if lo * 0.8 <= t <= hi * 1.2]
+        ax.set_yticks(ticks, [f"{t:g}" for t in ticks])
+        ax.minorticks_off()
+    else:
+        ax.set_ylim(bottom=0)
     if target:
         ax.axhline(target, color=INK, linestyle=(0, (3, 3)), linewidth=1)
         ax.text(30, target, f"target {target} tok/s", fontsize=8, color=INK, va="bottom")
@@ -197,8 +213,9 @@ if __name__ == "__main__":
     decode_plot()
     cold_plot()
     kernel_plot()
-    sweep_plot("sweep_decode.png", "Decode speed per agent vs context, 5 agents, one RTX 5090",
-               "per_stream_tok_s_median", False, "tok/s per agent, median of 5 (higher is better)", target=TARGET)
+    # all five agents' tokens / wall time / 5: an engine that serves agents in turns gets no credit for the waiting
+    sweep_plot("sweep_decode.png", "Tokens per agent vs context, 5 agents sharing one RTX 5090",
+               "per_agent_incl_wait", False, "tok/s per agent, waiting included (higher is better)", target=TARGET)
     sweep_plot("sweep_decode_slowest.png", "Slowest of 5 agents vs context, one RTX 5090",
                "per_stream_tok_s_min", False, "tok/s, slowest agent (higher is better)", target=TARGET)
     sweep_plot("sweep_cold_start.png", "Cold start vs context: 5 fresh prompts until the last first token",
