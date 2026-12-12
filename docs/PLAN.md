@@ -92,3 +92,19 @@ excludes `HyperConnections(LowRankGated)` from its sharded path entirely.
 
 ## Optional - vision
 `Qwen4-35B-A3B-Vision`, 27 blocks, out 2048. Text-first is a valid v1.
+
+## Evaluated and rejected (do not retry)
+
+- **HuggingFace `cuda-kernels` skill**
+  (github.com/huggingface/kernels, `kernel-builder/skills/cuda-kernels`).
+  Tried 2026-12-12, removed. Its hard constraints contradict this engine: kernels must
+  build with kernel-builder against the Python limited API (ABI3), bind through
+  `TORCH_LIBRARY_EXPAND` in `torch-ext/`, depend on `torch`, and build under Nix - while
+  this is a standalone C++ server with no Python or PyTorch at runtime. Its optimisation
+  guides cover sm_90/sm_80/sm_75 only, not sm_120a, and its scripts are all
+  diffusers/transformers integration. What remained useful was a handful of standard
+  CUDA idioms (vectorised `__nv_bfloat162`/`float4` loads, warp-shuffle reductions)
+  that are in NVIDIA's own programming guide - not worth carrying a skill whose
+  guidance points at the wrong build model.
+  Note also: its headline result is 2.67x on RMSNorm in isolation but 1.06x end-to-end,
+  a reminder that this project's gap is in MoE batch amortisation, not micro-kernels.
