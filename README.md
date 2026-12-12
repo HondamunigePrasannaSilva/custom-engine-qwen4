@@ -9,19 +9,32 @@ upstream commit `8803663` (2026-12-12). Only the code a Qwen4 build compiles, th
 converter code it imports, and the data files it reads were copied; the other nine models
 Basalt supports were removed. See [What was extracted](#what-was-extracted).
 
-> **Status:** the extract builds and its test suites pass (see [Tests](#tests)). No Qwen4
-> pack has been converted or served from this tree yet; that, and measuring against the
-> target, is the next phase. Plan: [docs/PLAN.md](docs/PLAN.md).
+## Results
+
+One RTX 5090 (GPU 0 only), 5 agents decoding at once, tok/s per agent (median / slowest):
+
+| | Strata 0.2.29 | Basalt 8803663 | Basalt, same flags as ours | **ours** |
+|---|---:|---:|---:|---:|
+| 5 x 1K | 39.5 / 38.5 | 330 / 292 | 316 / 312 | **336 / 321** |
+| 5 x 468K | 1.1 / 0.6 | 151 / 123 | 191 / 174 | **198 / 173** |
+| **5 x 510K (full window)** | not run | 123 / 107 | 180 / 163 | **200 / 176** |
+| 5 x 468K cold, last first token | 1,405 s | 79 s | 81 s | 81 s |
+
+**The target - 5 agents at 512K, 100+ tok/s each, on one GPU - is met**, the slowest agent at 176 tok/s. Against
+Basalt run with the same flags, ours is ~11% faster at the full window; against Strata, ~8.5x at short context, and
+at long context Strata could not hold five contexts on one card. Details, setup, caveats and how to reproduce:
+**[docs/RESULTS.md](docs/RESULTS.md)**; raw data in [results/](results/).
+
+What is ours on top of Basalt so far: the Qwen4-only extract, the one-card configuration (`--kv-resident 262144`),
+a faster QSA indexer score kernel (C1, bitwise unchanged output), the benchmark suite, and Strata's monitor wired in.
+Plan and next steps: [docs/PLAN.md](docs/PLAN.md) Phase 5.
 
 ## Why Basalt as the starting point
 
 Basalt already runs Qwen4-35B-A3B on an RTX 5090: NVFP4 experts, int8/NVFP4 KV to 1M
 context, continuous batching (`--max-running`), MTP and DFlash 2 drafting, two-GPU modes,
-and an OpenAI + Anthropic (`/v1/messages`) server. Its own published 5090 figures are
-2,151 tok/s aggregate at 4 concurrent and 383 tok/s single-stream at 500K
-([docs/models/qwen4-35b-a3b.md](docs/models/qwen4-35b-a3b.md)); **none of these have been
-measured on this box yet**, and no 5 x 512K concurrent figure is published.
-The Strata baseline measured here is in [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
+and an OpenAI + Anthropic (`/v1/messages`) server. Starting from it instead of writing kernels from scratch got
+the target met on day one; the work here is making it faster for this one workload.
 
 ## Requirements
 
@@ -54,23 +67,32 @@ uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python -r requi
 
 ## Weights
 
-`bash scripts/download.sh` fetches `Qwen/Qwen4-35B-A3B-FP8` (60 GB, resumable) to
-`../models/Qwen4-35B-A3B-FP8`. The engine runs a `.basalt` pack converted from it with
-`tools/convert/convert.py --checkpoint`; the full recipe is
-[docs/model-file/qwen4-35b-a3b.md](docs/model-file/qwen4-35b-a3b.md). Note: Basalt's
-published pack is built from the BF16 checkpoint; from the FP8 one the experts are
-dequantised and rounded to NVFP4 once more. GPU rounding (`--expert-device cuda`) needs
-PyTorch, and calibration statistics (`qwen4_expert_stats.py`) need vLLM - neither is in
-`requirements.txt`.
+The engine runs a `.basalt` pack. The one measured here is Basalt's published, calibrated NVFP4 pack (32.0 GiB,
+Apache-2.0), built from Qwen's BF16 checkpoint:
+
+```bash
+HF_HUB_DISABLE_XET=1 .tools/venv/bin/python -c "from huggingface_hub import snapshot_download as d; \
+  d('jesdga/Qwen4-35B-A3B-Basalt', revision='fde27ca96fb02865c677d689a453ae23e826ddfb', \
+    allow_patterns=['Qwen4-35B-A3B-NVFP4.basalt','README.md','LICENSE'], local_dir='../models/Qwen4-35B-A3B-Basalt')"
+```
+
+To build a pack yourself: `scripts/download.sh` fetches `Qwen/Qwen4-35B-A3B-FP8` (60 GB) and
+`tools/convert/convert.py --checkpoint` converts it ([recipe](docs/model-file/qwen4-35b-a3b.md)). From the FP8
+checkpoint the experts are rounded twice, and calibration needs vLLM with the whole model on one GPU, so the
+published pack is the better one on this hardware.
 
 ## Run
 
+The measured one-card configuration (5 agents x 512K on one RTX 5090):
+
 ```bash
-bin/basalt serve PACK.basalt --port 8002 --kv int8 --max-context 524288 --max-running 5
+CUDA_VISIBLE_DEVICES=0 bin/basalt serve ../models/Qwen4-35B-A3B-Basalt/Qwen4-35B-A3B-NVFP4.basalt \
+  --python .venv/bin/python --port 8002 \
+  --kv nvfp4 --max-context 524288 --max-running 5 --ple-io ram --kv-resident 262144
 ```
 
-Configuration reference: [docs/configuration/](docs/configuration/index.md),
-[docs/running.md](docs/running.md).
+Model on the card (19 GiB), the n-gram table in RAM (10.7 GiB), each agent's KV past 262,144 cells in pinned RAM.
+Configuration reference: [docs/configuration/](docs/configuration/index.md), [docs/running.md](docs/running.md).
 
 **Claude Code** speaks the Anthropic API, which the server provides at `/v1/messages`:
 
@@ -136,9 +158,13 @@ that needs two different models.
 
 ## Our own tools
 
-- `tools/bench.py` - load generator: per-stream and aggregate tok/s over the OpenAI API.
-- `tools/compare.py` - head-to-head against Strata, with a verdict against the target.
+- `scripts/suite_engine.sh` - start an engine on GPU 0, run the benchmark suite S1-S5, keep results, stop it.
+- `scripts/bench_suite.sh` - the suite against any running server; results go to `results/suite/`.
+- `tools/bench.py` - load generator: distinct prompts per agent (`--corpus` for source code), per-agent and
+  aggregate tok/s, token counts from the server's usage report.
+- `tools/compare.py` - head-to-head against other endpoints, with a verdict against the target.
 - `tools/inventory.py` - load plan and tensor coverage from checkpoint metadata.
+- `monitor/monitor.py` - Strata's terminal monitor for this server.
 
 ## Licence
 
