@@ -5,17 +5,41 @@
 **5 concurrent agents, 512K context each, 100-150 tok/s per agent.**
 That is **500-750 tok/s aggregate**.
 
+## Measured on this box (native/apps/bench, Phase 1)
+
+`qwen4-bench` is built by the private toolchain and run on an idle RTX 5090:
+
+```
+gpu              NVIDIA GeForce RTX 5090 (sm_120, 33.7 GB)
+spec bandwidth   1792 GB/s (512-bit @ 14001 MHz)
+read bandwidth   1700 GB/s     <- 94.8% of spec
+ple-style gather 998.6 M rows/s (4096 scattered 90 B rows)
+```
+
+Two results matter:
+
+- **The roofline denominator is real.** A plain streaming read reaches 94.8% of the
+  spec sheet, so the numbers below are measured, not nominal.
+- **A VRAM-resident PLE table makes the n-gram lookup nearly free** — ~1.0 G scattered
+  90 B rows/s. Strata reads that table from SSD only because 20.3 GB does not fit beside
+  26 GB of weights on one 32 GB card. **It does fit in a second card's VRAM.** That is
+  the strongest argument for the two-GPU layout: not compute, but making PLE resident.
+
 ## Is it physically possible? Yes, on one RTX 5090.
 
 Qwen4-35B-A3B activates ~3B parameters per token. At 4-bit that is ~1.50 GB of
-weight traffic per token. An RTX 5090 has 1792 GB/s of memory bandwidth.
+weight traffic per token, against the **1700 GB/s measured above**.
+
+All figures below use the **measured** 1700 GB/s, not the 1792 GB/s spec sheet.
 
 | | tok/s |
 |---|---|
-| single-stream roofline, 1 GPU | **1,195** |
-| batch-5 ceiling, perfect expert overlap (8 distinct) | 5,973 |
-| batch-5 ceiling, moderate overlap (20 distinct) | 2,811 |
-| batch-5 ceiling, **worst case** (40 distinct, zero sharing) | **1,493** |
+| single-stream roofline, 1 GPU | **1,133** |
+| Strata today, single stream | 196 - **17.3% of roofline** |
+| Strata today, 5 streams aggregate | 208 |
+| batch-5 ceiling, perfect expert overlap (8 distinct) | 5,667 |
+| batch-5 ceiling, moderate overlap (20 distinct) | 2,667 |
+| batch-5 ceiling, **worst case** (40 distinct, zero sharing) | **1,417** |
 | **target** | **500-750** |
 
 Even assuming the five streams share no experts at all, the ceiling is ~2x the
@@ -33,7 +57,7 @@ Model: Qwen4-35B-A3B Ultra, q4_lite weights, Q8_0 PLE, int8 KV, MTP drafting on.
 | 1 agent, 200K ctx | 175.6 tok/s | - | 59.2 s prefill (~3,380 tok/s) |
 | 1 agent, 510K ctx | 136.6 tok/s | - | 196.2 s prefill (~2,600 tok/s) |
 
-**Single stream reaches only 16.4% of roofline, and aggregate barely moves from 1 to 5
+**Single stream reaches only 17.3% of roofline, and aggregate barely moves from 1 to 5
 streams (196 -> 208).** A batched decode that amortised weight reads across slots would
 scale far better than that. This flat curve is the headroom the engine is after.
 

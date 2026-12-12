@@ -13,7 +13,14 @@ small shapes, compared tensor-by-tensor. This mirrors `inkling-src/tools/inkling
 - `docs/ARCHITECTURE.md` from the real `config.json`.
 - Baseline numbers recorded in `docs/PERFORMANCE.md`.
 
-## Phase 1 - weights and loader
+## Phase 1a - private toolchain (done)
+- `scripts/install.sh`: uv, cmake 4.4.4, ninja 1.13.2, CUDA 13.4.92 inside the repo.
+- Pinned in `runtime-manifest.json`. Nothing system-wide.
+- `native/apps/bench/main.cu`: measures achievable bandwidth and a PLE-style
+  90 B scattered row gather.
+- **Gate met:** an `sm_120a` kernel builds and runs on the box; 1700 GB/s measured.
+
+## Phase 1b - weights and loader
 - `.safetensors` reader for the FP8 checkpoint (`Qwen/Qwen4-35B-A3B-FP8`).
 - Quantise to the engine's weight format; dump a layout manifest.
 - No kernels yet: verify shapes/dtypes against `config.json`.

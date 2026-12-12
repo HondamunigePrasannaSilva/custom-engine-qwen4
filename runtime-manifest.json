@@ -1,0 +1,36 @@
+{
+  "name": "Qwen4-35B-A3B - custom engine",
+  "model": {
+    "repo_id": "Qwen/Qwen4-35B-A3B-FP8",
+    "revision": "main",
+    "directory": "Qwen4-35B-A3B-FP8",
+    "note": "Phase 1 pins the revision and per-file sha256 once the loader lands."
+  },
+  "serving": {
+    "host": "0.0.0.0",
+    "port": 8001,
+    "max_ctx": 524288,
+    "slots": 5,
+    "dense_fp8": true,
+    "kv_cache": "int8",
+    "spec": true,
+    "model_id": "qwen4-35b-a3b",
+    "note": "kv int8 and MTP drafting chosen from measurements in docs/PERFORMANCE.md"
+  },
+  "runtime": {
+    "cuda": "13.4.92",
+    "cuda_packages": [
+      "nvidia-cuda-nvcc==13.4.92",
+      "nvidia-cuda-crt==13.4.92",
+      "nvidia-nvvm==13.4.92",
+      "nvidia-cuda-runtime==13.4.92",
+      "nvidia-cuda-cccl==13.3.4.3.1",
+      "nvidia-nvtx==13.4.92",
+      "nvidia-cublas==13.8.0.4"
+    ],
+    "build_tools": [
+      "cmake==4.4.4",
+      "ninja==1.13.2"
+    ]
+  }
+}

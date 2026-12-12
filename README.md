@@ -19,10 +19,10 @@ The existing options on a 2x RTX 5090 box all fall short of the goal:
 | **vLLM** 0.36 nightly | no | not measured | KV is VRAM-resident: 5 x 512K needs ~27 GB and only ~18 GiB is free after weights |
 | **magnitude** 0.3.26 | no | not measured | cannot shard Qwen4 across two GPUs (`HyperConnections(LowRankGated)` excluded from its sharded path); never verified above 512K |
 
-And the headroom is real. Measured on this box, Strata reaches **16.4% of the
+And the headroom is real. Measured on this box, Strata reaches **17.3% of the
 single-stream memory-bandwidth roofline**, and its aggregate throughput barely moves
 from 1 stream to 5 (196 -> 208 tok/s). The target of 500-750 tok/s aggregate sits
-*below* the worst-case batch-5 ceiling of 1,493 tok/s.
+*below* the worst-case batch-5 ceiling of 1,417 tok/s.
 
 Full numbers and method: [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
 
@@ -32,23 +32,37 @@ Linux x86_64, NVIDIA compute capability **12.0** (`sm_120a`, RTX 5090), driver f
 CUDA 13 (580+), C++20 compiler, ~50 GB disk. One GPU is sufficient for the throughput
 target; a second helps only by making 5 x 512K of KV resident instead of streamed.
 
-## Toolchain status on the target box
+## Building on this machine
 
-`bash scripts/setup.sh` reports what is present. On the development machine today:
+`bash scripts/install.sh` bootstraps a **private** toolchain - uv, cmake 4.4.4,
+ninja 1.13.2 and the CUDA 13.4.92 toolkit all land inside this repo under `.tools/`
+and `.cuda-toolkit/`. Nothing system-wide is installed or changed. Versions are pinned
+in `runtime-manifest.json`, the same way the Inkling engine does it.
+
+This matters because the system CUDA on the target box is 12.4, which **cannot** target
+`sm_120a`. The private toolkit sidesteps that without touching the system.
+
+Verified on the development box:
 
 ```
-gpu        NVIDIA GeForce RTX 5090 (cc 12.0, 2 cards)
-driver     590.48.01
-nvcc       12.4      <-- sm_120a needs CUDA 12.8+ or 13.x
-cmake      3.31.6
-ninja      missing
-g++        15
+driver 590.48.01, compute capability 12.0
+cmake 4.4.4 / ninja 1.13.2
+nvcc 13.4.92, host compiler /usr/bin/c++ (g++ 15)
+sm_120a kernel launched and synchronised OK
 ```
 
-So the build is **not yet reproducible on this box**: the system CUDA is 12.4, which
-cannot target `sm_120a`, and Ninja is absent. Phase 1 adds the private-toolkit
-bootstrap (CUDA 13.x + Ninja inside the repo, nothing system-wide), the same approach
-the Inkling engine uses.
+Then build and run the hardware probe:
+
+```bash
+. .tools/env && cd native
+"$CMAKE" --preset blackwell -DCMAKE_MAKE_PROGRAM="$NINJA" \
+  -DCMAKE_CXX_COMPILER="$CXX_PATH" -DCMAKE_CUDA_COMPILER="$CUDA_HOME/bin/nvcc"
+"$CMAKE" --build --preset blackwell --target qwen4-bench
+./build-blackwell/qwen4-bench
+```
+
+which reports measured bandwidth and the PLE-style gather rate - see
+[docs/PERFORMANCE.md](docs/PERFORMANCE.md).
 
 ## What makes Qwen4 hard
 
