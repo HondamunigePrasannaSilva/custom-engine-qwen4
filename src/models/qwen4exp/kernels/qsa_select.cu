@@ -770,34 +770,76 @@ __global__ void __launch_bounds__(SCORE_WARPS * 32) block_scores_seg_kernel(QsaS
     // pad rows load no key and write nothing.
     static_assert(IDX_HEADS == 4 && MQS % 8 == 0, "eight rows of four heads fill the 32 values of one tree");
     for (int64_t b = (int64_t) blockIdx.x * SCORE_WARPS + (threadIdx.x >> 5); b <= top && b < max_blocks; b += wstride) {
-        for (int g = 0; g < nq; g += 8) {
-            float x[32];
-#pragma unroll
-            for (int r = 0; r < 8; ++r) {
-                const int qi = g + r;
-                float4 k4 = make_float4(0.f, 0.f, 0.f, 0.f);
-                if (qi < nq && b <= s_nbid[qi])
-                    k4 = *reinterpret_cast<const float4*>((b == s_nbid[qi] ? s_dead[qi] : s_pooled[qi] + b * s_ps[qi]) + lane * 4);
-                const float* q = qs + qi * IDX_HEADS * IDX_DIM + lane * 4;
-#pragma unroll
-                for (int h = 0; h < IDX_HEADS; ++h) {
-                    const float4 q4 = *reinterpret_cast<const float4*>(q + h * IDX_DIM);
-                    x[r * IDX_HEADS + h] = k4.x * q4.x + k4.y * q4.y + k4.z * q4.z + k4.w * q4.w;
+        if (nq <= 8) {   // one tree: a second group's registers would only slow it
+            for (int g = 0; g < nq; g += 8) {
+                float x[32];
+    #pragma unroll
+                for (int r = 0; r < 8; ++r) {
+                    const int qi = g + r;
+                    float4 k4 = make_float4(0.f, 0.f, 0.f, 0.f);
+                    if (qi < nq && b <= s_nbid[qi])
+                        k4 = *reinterpret_cast<const float4*>((b == s_nbid[qi] ? s_dead[qi] : s_pooled[qi] + b * s_ps[qi]) + lane * 4);
+                    const float* q = qs + qi * IDX_HEADS * IDX_DIM + lane * 4;
+    #pragma unroll
+                    for (int h = 0; h < IDX_HEADS; ++h) {
+                        const float4 q4 = *reinterpret_cast<const float4*>(q + h * IDX_DIM);
+                        x[r * IDX_HEADS + h] = k4.x * q4.x + k4.y * q4.y + k4.z * q4.z + k4.w * q4.w;
+                    }
+                }
+                XorTree<32, 16>::run(x, lane);
+                const float h1 = __shfl_down_sync(0xffffffffu, x[0], 1);
+                const float h2 = __shfl_down_sync(0xffffffffu, x[0], 2);
+                const float h3 = __shfl_down_sync(0xffffffffu, x[0], 3);
+                const int qi = g + (lane >> 2);
+                if ((lane & 3) == 0 && qi < nq && b <= s_nbid[qi]) {
+                    float score = 0.0f;
+                    score += x[0] > 0.0f ? x[0] : 0.0f;
+                    score += h1 > 0.0f ? h1 : 0.0f;
+                    score += h2 > 0.0f ? h2 : 0.0f;
+                    score += h3 > 0.0f ? h3 : 0.0f;
+                    if (b == s_nbid[qi] && s_nkv[qi] % R != 0) score += 1e9f;
+                    out[qi * max_blocks + b] = score;
                 }
             }
-            XorTree<32, 16>::run(x, lane);
-            const float h1 = __shfl_down_sync(0xffffffffu, x[0], 1);
-            const float h2 = __shfl_down_sync(0xffffffffu, x[0], 2);
-            const float h3 = __shfl_down_sync(0xffffffffu, x[0], 3);
-            const int qi = g + (lane >> 2);
-            if ((lane & 3) == 0 && qi < nq && b <= s_nbid[qi]) {
-                float score = 0.0f;
-                score += x[0] > 0.0f ? x[0] : 0.0f;
-                score += h1 > 0.0f ? h1 : 0.0f;
-                score += h2 > 0.0f ? h2 : 0.0f;
-                score += h3 > 0.0f ? h3 : 0.0f;
-                if (b == s_nbid[qi] && s_nkv[qi] % R != 0) score += 1e9f;
-                out[qi * max_blocks + b] = score;
+        } else {
+            // two groups of eight rows at once (up to MQS = 16): two independent trees whose shuffles interleave
+            for (int g0 = 0; g0 < nq; g0 += 16) {
+                float x[2][32];
+    #pragma unroll
+                for (int gi = 0; gi < 2; ++gi)
+    #pragma unroll
+                    for (int r = 0; r < 8; ++r) {
+                        const int qi = g0 + gi * 8 + r;
+                        float4 k4 = make_float4(0.f, 0.f, 0.f, 0.f);
+                        if (qi < nq && b <= s_nbid[qi])
+                            k4 = *reinterpret_cast<const float4*>((b == s_nbid[qi] ? s_dead[qi] : s_pooled[qi] + b * s_ps[qi]) + lane * 4);
+                        const float* q = qs + (qi < MQS ? qi : 0) * IDX_HEADS * IDX_DIM + lane * 4;
+    #pragma unroll
+                        for (int h = 0; h < IDX_HEADS; ++h) {
+                            const float4 q4 = *reinterpret_cast<const float4*>(q + h * IDX_DIM);
+                            x[gi][r * IDX_HEADS + h] = k4.x * q4.x + k4.y * q4.y + k4.z * q4.z + k4.w * q4.w;
+                        }
+                    }
+                const bool second = g0 + 8 < nq;
+                XorTree<32, 16>::run(x[0], lane);
+                if (second) XorTree<32, 16>::run(x[1], lane);
+    #pragma unroll
+                for (int gi = 0; gi < 2; ++gi) {
+                    if (gi == 1 && !second) break;
+                    const float h1 = __shfl_down_sync(0xffffffffu, x[gi][0], 1);
+                    const float h2 = __shfl_down_sync(0xffffffffu, x[gi][0], 2);
+                    const float h3 = __shfl_down_sync(0xffffffffu, x[gi][0], 3);
+                    const int qi = g0 + gi * 8 + (lane >> 2);
+                    if ((lane & 3) == 0 && qi < nq && b <= s_nbid[qi]) {
+                        float score = 0.0f;
+                        score += x[gi][0] > 0.0f ? x[gi][0] : 0.0f;
+                        score += h1 > 0.0f ? h1 : 0.0f;
+                        score += h2 > 0.0f ? h2 : 0.0f;
+                        score += h3 > 0.0f ? h3 : 0.0f;
+                        if (b == s_nbid[qi] && s_nkv[qi] % R != 0) score += 1e9f;
+                        out[qi * max_blocks + b] = score;
+                    }
+                }
             }
         }
     }

@@ -1,0 +1,16 @@
+# qsa_seg_scores_bench on GPU 0 (RTX 5090), 50 iterations; hashes equal across versions = bitwise-identical scores
+## basalt-8803663
+qsa_block_scores_seg: 5 slots x 510000 cells, 15 rows: 413.3 us a call, 790 GB/s of pooled keys; 1971906 live scores, hash dfbf4405e4640889
+qsa_block_scores_seg: 5 slots x 510000 cells, 5 rows: 224.9 us a call, 1451 GB/s of pooled keys; 657301 live scores, hash 7e4749c16467115c
+qsa_block_scores_seg: 5 slots x 262144 cells, 15 rows: 224.4 us a call, 748 GB/s of pooled keys; 1042446 live scores, hash 71bb9d7208115c0c
+qsa_block_scores_seg: 5 slots x 1000 cells, 15 rows: 20.6 us a call, 31 GB/s of pooled keys; 63156 live scores, hash 30b29d3c63137c0e
+## C1 (42fef91)
+qsa_block_scores_seg: 5 slots x 510000 cells, 15 rows: 292.7 us a call, 1115 GB/s of pooled keys; 1971906 live scores, hash dfbf4405e4640889
+qsa_block_scores_seg: 5 slots x 510000 cells, 5 rows: 219.0 us a call, 1490 GB/s of pooled keys; 657301 live scores, hash 7e4749c16467115c
+qsa_block_scores_seg: 5 slots x 262144 cells, 15 rows: 160.5 us a call, 1045 GB/s of pooled keys; 1042446 live scores, hash 71bb9d7208115c0c
+qsa_block_scores_seg: 5 slots x 1000 cells, 15 rows: 16.5 us a call, 39 GB/s of pooled keys; 63156 live scores, hash 30b29d3c63137c0e
+## C2 (two trees interleaved, one tree when <= 8 rows)
+qsa_block_scores_seg: 5 slots x 510000 cells, 15 rows: 273.7 us a call, 1192 GB/s of pooled keys; 1971906 live scores, hash dfbf4405e4640889
+qsa_block_scores_seg: 5 slots x 510000 cells, 5 rows: 217.5 us a call, 1501 GB/s of pooled keys; 657301 live scores, hash 7e4749c16467115c
+qsa_block_scores_seg: 5 slots x 262144 cells, 15 rows: 150.5 us a call, 1115 GB/s of pooled keys; 1042446 live scores, hash 71bb9d7208115c0c
+qsa_block_scores_seg: 5 slots x 1000 cells, 15 rows: 16.5 us a call, 39 GB/s of pooled keys; 63156 live scores, hash 30b29d3c63137c0e

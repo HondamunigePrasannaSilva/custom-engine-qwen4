@@ -8,20 +8,22 @@ servers' per-request log lines are in [`results/`](../results/); each table row 
 
 ## Summary
 
+![Decode speed per agent](img/decode_per_agent.png)
+
 Per agent, median / slowest of the five, tok/s. S3 is time to first token (median / last agent).
 
-| scenario | Strata 0.2.29 | Basalt 8803663 | Basalt 8803663, `--kv-resident 262144` | **ours** (same flags + C1) |
+| scenario | Strata 0.2.29 | Basalt 8803663 | Basalt 8803663, `--kv-resident 262144` | **ours** (same flags + C1 + C2) |
 |---|---:|---:|---:|---:|
-| S1 5 x 1K prompts (words) | 39.5 / 38.5 | 330 / 292 | 316 / 312 | **336 / 321** |
-| S2 5 x 1K prompts (source code) | - | 323 / 314 | 283 / 280 | **295 / 256** |
+| S1 5 x 1K prompts (words) | 39.5 / 38.5 | 330 / 292 | 316 / 312 | **309 / 299** |
+| S2 5 x 1K prompts (source code) | - | 323 / 314 | 283 / 280 | 295 / 256 (C1) |
 | S3 5 x 468K, cold: first token | 845 s / 1,405 s | 47 s / 79 s | 49 s / 81 s | 49 s / 81 s |
-| S4 5 x 468K, all five decoding | 1.1 / 0.6 | 151 / 123 | 191 / 174 | **198 / 173** |
-| S5 5 x 510K (full window), all five decoding | not run | 123 / 107 | 180 / 163 | **200 / 176** |
+| S4 5 x 468K, all five decoding | 1.1 / 0.6 | 151 / 123 | 191 / 174 | **213 / 187** |
+| S5 5 x 510K (full window), all five decoding | not run | 123 / 107 | 180 / 163 | **214 / 191** |
 
-- **Target met on one card at the full 512K window:** every agent above 100 tok/s, the slowest at 176.
+- **Target met on one card at the full 512K window:** every agent above 100 tok/s, the slowest at 191.
 - **Against Basalt with the same flags** - the fair comparison, the only difference being our code - ours is about
-  **11% faster at the full window** (S5 median, 8% for the slowest agent). At shorter contexts the differences
-  (+4-6%) are within the ~5% the same engine varies between runs.
+  **19% faster at the full window** (S5 median, 17% for the slowest agent) and 12% at 468K. At 1K the difference
+  (-2%) is within the ~5% the same engine varies between runs.
 - **Against Strata:** about 8.5x at 5 x 1K; at 5 x 468K Strata could not hold the five contexts on one card,
   re-read them, and answered at about 1 tok/s; its cold read of five long prompts took 23 minutes against 81 s.
 - **Most of the long-context gain over stock Basalt comes from a setting**, `--kv-resident 262144` (column 3),
@@ -63,6 +65,7 @@ server's usage report. S1 and S2 run a warm-up round first, which is not reporte
 |---|---|---|
 | E1 (setting) | `--kv-resident 262144`: KV past 262,144 cells per agent in pinned RAM, streamed | every expert stays on the card at 512K (expert hit 100% vs 74-80%); +55% at S5 |
 | **C1 (code)** | `block_scores_seg_kernel`: the QSA indexer's block scores reduce eight rows' 32 dot products in one transposed butterfly (31 shuffles instead of 160); scores bit for bit unchanged | 413 -> 293 us a layer at 5 x 510K x 15 rows; +11% at S5 vs Basalt with E1 |
+| **C2 (code)** | the same kernel runs two 8-row trees side by side above 8 rows (their shuffles overlap), one tree at 8 or fewer | 293 -> 274 us a layer; S5 214 / 191 vs Basalt's 180 / 163 (+19%) |
 
 C1 is checked by `qsa_seg_scores_bench`, which pins a hash of every score at 5 x 510K, and by Basalt's
 `qsa_seg_parity`. Plan and next changes: [PLAN.md](PLAN.md) Phase 5.
@@ -75,6 +78,8 @@ C1 is checked by `qsa_seg_scores_bench`, which pins a hash of every score at 5 x
 | Basalt | `results/suite/basalt-8803663-*` |
 | Basalt, `--kv-resident 262144` | `results/suite/basalt-8803663-kvres262k-*` |
 | ours, E1 + C1 | `results/suite/ours-e1-xortree-*` |
+| ours, E1 + C1 + C2 | `results/suite/ours-e1-c2-*` |
+| kernel micro-benchmark, every version | [`results/kernels/qsa_seg_scores.txt`](../results/kernels/qsa_seg_scores.txt) |
 | ours, earlier steps | `results/suite/ours-*` (as Basalt; E1 at 131K and 262K; with the profiler on) |
 
 ## Reproduce
@@ -96,3 +101,5 @@ ENGINE_API_KEY=... scripts/bench_suite.sh strata http://127.0.0.1:8001/v1 MODEL 
 - Quality was not re-measured: C1 leaves every score bitwise unchanged, so outputs are those of Basalt with the same
   flags. Strata runs different weights.
 - Strata was not run at S2 and S5: S4 alone took 54 minutes, and one of its five requests returned no output.
+- C2's S5 run overlapped by a few seconds with a kernel micro-benchmark on the same GPU; that can only have lowered it.
+- S2 for C2 not run yet (C1's figure shown).

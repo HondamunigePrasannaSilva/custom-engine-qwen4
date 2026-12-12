@@ -11,23 +11,26 @@ Basalt supports were removed. See [What was extracted](#what-was-extracted).
 
 ## Results
 
-One RTX 5090 (GPU 0 only), 5 agents decoding at once, tok/s per agent (median / slowest):
+One RTX 5090 (GPU 0 only), the same client and scenarios for every engine. **Ours in dark green.**
 
-| | Strata 0.2.29 | Basalt 8803663 | Basalt, same flags as ours | **ours** |
-|---|---:|---:|---:|---:|
-| 5 x 1K | 39.5 / 38.5 | 330 / 292 | 316 / 312 | **336 / 321** |
-| 5 x 468K | 1.1 / 0.6 | 151 / 123 | 191 / 174 | **198 / 173** |
-| **5 x 510K (full window)** | not run | 123 / 107 | 180 / 163 | **200 / 176** |
-| 5 x 468K cold, last first token | 1,405 s | 79 s | 81 s | 81 s |
+![Decode speed per agent, 5 agents at once](docs/img/decode_per_agent.png)
 
-**The target - 5 agents at 512K, 100+ tok/s each, on one GPU - is met**, the slowest agent at 176 tok/s. Against
-Basalt run with the same flags, ours is ~11% faster at the full window; against Strata, ~8.5x at short context, and
-at long context Strata could not hold five contexts on one card. Details, setup, caveats and how to reproduce:
-**[docs/RESULTS.md](docs/RESULTS.md)**; raw data in [results/](results/).
+**The target - 5 agents at 512K, 100+ tok/s each, on one GPU - is met**, the slowest agent at 191 tok/s. Against
+Basalt run with the same flags (the fair comparison: only our code differs) ours is ~19% faster at the full window;
+Strata could not hold five long contexts on one card. vLLM: being measured with the same suite.
 
-What is ours on top of Basalt so far: the Qwen4-only extract, the one-card configuration (`--kv-resident 262144`),
-a faster QSA indexer score kernel (C1, bitwise unchanged output), the benchmark suite, and Strata's monitor wired in.
-Plan and next steps: [docs/PLAN.md](docs/PLAN.md) Phase 5.
+![Cold start](docs/img/cold_start.png)
+
+Cold start - five 468K prompts read from nothing - is Basalt's prompt path, unchanged so far.
+
+![QSA indexer block scores kernel](docs/img/indexer_scores_kernel.png)
+
+Our kernel changes so far (C1, C2): the sparse-attention indexer's block scores, the largest context-dependent cost
+of a decode step at 512K, rewritten to reduce many dot products in one transposed butterfly. Output is bit for bit
+Basalt's (a pinned hash test checks it).
+
+Numbers, setup, caveats and how to reproduce: **[docs/RESULTS.md](docs/RESULTS.md)**; raw data in
+[results/](results/); the plots are generated from it by `tools/plot_results.py`. Plan: [docs/PLAN.md](docs/PLAN.md).
 
 ## Why Basalt as the starting point
 
@@ -165,6 +168,8 @@ that needs two different models.
 - `tools/compare.py` - head-to-head against other endpoints, with a verdict against the target.
 - `tools/inventory.py` - load plan and tensor coverage from checkpoint metadata.
 - `monitor/monitor.py` - Strata's terminal monitor for this server.
+- `scripts/suite_vllm.sh` - the same suite against vLLM (Docker, `vllm/vllm-openai:qwen4`) on GPU 0.
+- `tools/plot_results.py` - the README's plots from `results/` (`uv run --with matplotlib python tools/plot_results.py`).
 
 ## Licence
 
