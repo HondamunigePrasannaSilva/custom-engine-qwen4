@@ -1,0 +1,17 @@
+{
+  "label": "ours-e1-xortree-S2-warmup",
+  "concurrency": 5,
+  "prompt_tokens_approx": 1000,
+  "max_tokens": 256,
+  "wall_s": 1.59,
+  "ok": 5,
+  "failed": 0,
+  "total_out_tokens": 1280,
+  "aggregate_tok_s": 806.8,
+  "per_stream_tok_s_median": 290.1,
+  "per_stream_tok_s_min": 184.2,
+  "per_stream_tok_s_max": 306.6,
+  "prompt_tokens_median": 1001,
+  "ttft_s_median": 0.6,
+  "ttft_s_max": 0.64
+}

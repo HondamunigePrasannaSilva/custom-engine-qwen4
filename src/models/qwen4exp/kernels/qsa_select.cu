@@ -681,6 +681,31 @@ __global__ void __launch_bounds__(TK_T) block_topk_wide_kernel(const float* __re
 }
 
 
+// The xor butterfly's sums (pairing O = 16, 8, 4, 2, 1) of the C values a lane holds, transposed: while C > 1 the lane
+// with bit O set keeps the upper half and sends the lower one, so an exchange moves only what the partner keeps; at C = 1
+// it is the plain butterfly. Every partial sum is the butterfly's bit for bit (an add commutes). Of C0 starting values,
+// lane l ends with the total of value (l / (32 / C0)) % C0 in x[0].
+template <int C, int O>
+struct XorTree {
+    static __device__ __forceinline__ void run(float* x, int lane) {
+        if constexpr (C > 1) {
+            const bool up = (lane & O) != 0;
+#pragma unroll
+            for (int j = 0; j < C / 2; ++j) {
+                const float r = __shfl_xor_sync(0xffffffffu, up ? x[j] : x[j + C / 2], O);
+                x[j] = (up ? x[j + C / 2] : x[j]) + r;
+            }
+        } else {
+            x[0] += __shfl_xor_sync(0xffffffffu, x[0], O);
+        }
+        XorTree<(C > 1 ? C / 2 : 1), O / 2>::run(x, lane);
+    }
+};
+template <int C>
+struct XorTree<C, 0> {
+    static __device__ __forceinline__ void run(float*, int) {}
+};
+
 // Most queries a decode window scores in one call.
 constexpr int MQ = 8;
 
@@ -738,53 +763,45 @@ __global__ void __launch_bounds__(SCORE_WARPS * 32) block_scores_seg_kernel(QsaS
     __syncthreads();
     const int lane = threadIdx.x & 31;
     const int64_t wstride = (int64_t) gridDim.x * SCORE_WARPS;
+    // Eight rows at a time: a lane's 32 (row, head) partial dot products go through one transposed butterfly (XorTree,
+    // 31 shuffles where eight rows of four plain butterflies take 160), after which lane l holds the total of row
+    // g + l / 4, head l % 4; the row's lane collects its four heads and adds them in head order. Every sum is the plain
+    // butterfly's bit for bit, so the scores are the per-row loop's exactly. Rows past the block's end (b > n_bid) and
+    // pad rows load no key and write nothing.
+    static_assert(IDX_HEADS == 4 && MQS % 8 == 0, "eight rows of four heads fill the 32 values of one tree");
     for (int64_t b = (int64_t) blockIdx.x * SCORE_WARPS + (threadIdx.x >> 5); b <= top && b < max_blocks; b += wstride) {
-        for (int qi = 0; qi < nq; ++qi) {
-            const int64_t n_bid = s_nbid[qi];
-            if (b > n_bid) continue;
-            const float4 k4 = *reinterpret_cast<const float4*>((b == n_bid ? s_dead[qi] : s_pooled[qi] + b * s_ps[qi]) + lane * 4);
-            const float* q = qs + qi * IDX_HEADS * IDX_DIM + lane * 4;
-            float score = 0.0f;
+        for (int g = 0; g < nq; g += 8) {
+            float x[32];
 #pragma unroll
-            for (int h = 0; h < IDX_HEADS; ++h) {
-                const float4 q4 = *reinterpret_cast<const float4*>(q + h * IDX_DIM);
-                float d = k4.x * q4.x + k4.y * q4.y + k4.z * q4.z + k4.w * q4.w;
+            for (int r = 0; r < 8; ++r) {
+                const int qi = g + r;
+                float4 k4 = make_float4(0.f, 0.f, 0.f, 0.f);
+                if (qi < nq && b <= s_nbid[qi])
+                    k4 = *reinterpret_cast<const float4*>((b == s_nbid[qi] ? s_dead[qi] : s_pooled[qi] + b * s_ps[qi]) + lane * 4);
+                const float* q = qs + qi * IDX_HEADS * IDX_DIM + lane * 4;
 #pragma unroll
-                for (int o = 16; o > 0; o >>= 1) d += __shfl_xor_sync(0xffffffffu, d, o);
-                score += d > 0.0f ? d : 0.0f;
+                for (int h = 0; h < IDX_HEADS; ++h) {
+                    const float4 q4 = *reinterpret_cast<const float4*>(q + h * IDX_DIM);
+                    x[r * IDX_HEADS + h] = k4.x * q4.x + k4.y * q4.y + k4.z * q4.z + k4.w * q4.w;
+                }
             }
-            if (lane == 0) {
-                if (b == n_bid && s_nkv[qi] % R != 0) score += 1e9f;
+            XorTree<32, 16>::run(x, lane);
+            const float h1 = __shfl_down_sync(0xffffffffu, x[0], 1);
+            const float h2 = __shfl_down_sync(0xffffffffu, x[0], 2);
+            const float h3 = __shfl_down_sync(0xffffffffu, x[0], 3);
+            const int qi = g + (lane >> 2);
+            if ((lane & 3) == 0 && qi < nq && b <= s_nbid[qi]) {
+                float score = 0.0f;
+                score += x[0] > 0.0f ? x[0] : 0.0f;
+                score += h1 > 0.0f ? h1 : 0.0f;
+                score += h2 > 0.0f ? h2 : 0.0f;
+                score += h3 > 0.0f ? h3 : 0.0f;
+                if (b == s_nbid[qi] && s_nkv[qi] % R != 0) score += 1e9f;
                 out[qi * max_blocks + b] = score;
             }
         }
     }
 }
-
-// The xor butterfly's sums (pairing O = 16, 8, 4, 2, 1) of the C values a lane holds, transposed: while C > 1 the lane
-// with bit O set keeps the upper half and sends the lower one, so an exchange moves only what the partner keeps; at C = 1
-// it is the plain butterfly. Every partial sum is the butterfly's bit for bit (an add commutes). Of C0 starting values,
-// lane l ends with the total of value (l / (32 / C0)) % C0 in x[0].
-template <int C, int O>
-struct XorTree {
-    static __device__ __forceinline__ void run(float* x, int lane) {
-        if constexpr (C > 1) {
-            const bool up = (lane & O) != 0;
-#pragma unroll
-            for (int j = 0; j < C / 2; ++j) {
-                const float r = __shfl_xor_sync(0xffffffffu, up ? x[j] : x[j + C / 2], O);
-                x[j] = (up ? x[j + C / 2] : x[j]) + r;
-            }
-        } else {
-            x[0] += __shfl_xor_sync(0xffffffffu, x[0], O);
-        }
-        XorTree<(C > 1 ? C / 2 : 1), O / 2>::run(x, lane);
-    }
-};
-template <int C>
-struct XorTree<C, 0> {
-    static __device__ __forceinline__ void run(float*, int) {}
-};
 
 __device__ __forceinline__ void cp_async16(void* dst, const void* src) {
     asm volatile("cp.async.cg.shared.global [%0], [%1], 16;\n" ::"r"((unsigned) __cvta_generic_to_shared(dst)), "l"(src) : "memory");

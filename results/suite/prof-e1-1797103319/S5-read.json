@@ -1,0 +1,14 @@
+{
+  "label": "prof-e1-S5-read",
+  "concurrency": 5,
+  "prompt_tokens_approx": 599000,
+  "max_tokens": 1,
+  "wall_s": 91.71,
+  "ok": 5,
+  "failed": 0,
+  "total_out_tokens": 5,
+  "aggregate_tok_s": 0.1,
+  "prompt_tokens_median": 509408,
+  "ttft_s_median": 55.4,
+  "ttft_s_max": 91.09
+}

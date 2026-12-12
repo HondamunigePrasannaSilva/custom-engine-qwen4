@@ -111,11 +111,18 @@ then miss the card and run **on the CPU** (`hit=81-84%`, `pcie=0%`). At 1K every
 | Basalt 8803663 | 330 / 292 | 323 / 314 | 47 s / 79 s | 151 / 123 | 123 / 107 |
 | ours, as Basalt | 333 / 322 | 311 / 298 | 47 s / 80 s | 149 / 137 | 114 / 107 |
 | ours, E1 `--kv-resident 131072` | - | - | 51 s / 84 s | 176 / 157 | 177 / 153 |
-| **ours, E1 `--kv-resident 262144`** | 315 / 278 | 292 / 266 | 50 s / 82 s | **192 / 165** | **191 / 157** |
+| ours, E1 `--kv-resident 262144` | 315 / 278 | 292 / 266 | 50 s / 82 s | 192 / 165 | 191 / 157 |
+| **ours, E1 + C1 (index scores, XorTree)** | 336 / 321 | 295 / 256 | 49 s / 81 s | **198 / 173** | **200 / 176** |
 
 E1 keeps 262,144 cells of each agent's KV on the card and the rest in pinned RAM: every routed expert stays on
 the card (hit 100%, against 74-80% at S5 without it), for about 5% at short prompts. It is the one-card
 configuration from here on; Basalt with the same flag would do the same - the changes below are what is ours.
+
+**C1 - indexer block scores (our first code change).** The decode profile at 5 x 510K put 29% of a window
+(3.87 of 13.3 ms) in the QSA layers' indexer block scores, which at 15 rows took twice the 5-row time for the same
+keys: every (row, head) dot product ran its own 5-shuffle butterfly. `block_scores_seg_kernel` now reduces eight
+rows' 32 dot products in one transposed butterfly (31 shuffles instead of 160); the sums are the plain butterfly's
+bit for bit (`qsa_seg_scores_bench` pins the scores' hash, `qsa_seg_parity` passes). 413 -> 293 us a layer at 510K.
 
 ### B - the benchmark (every engine, every change)
 

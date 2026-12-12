@@ -1,0 +1,17 @@
+{
+  "label": "prof-e1-S5",
+  "concurrency": 5,
+  "prompt_tokens_approx": 599000,
+  "max_tokens": 2048,
+  "wall_s": 13.11,
+  "ok": 5,
+  "failed": 0,
+  "total_out_tokens": 7550,
+  "aggregate_tok_s": 575.9,
+  "per_stream_tok_s_median": 151.8,
+  "per_stream_tok_s_min": 140.6,
+  "per_stream_tok_s_max": 174.4,
+  "prompt_tokens_median": 509408,
+  "ttft_s_median": 0.9,
+  "ttft_s_max": 1.18
+}

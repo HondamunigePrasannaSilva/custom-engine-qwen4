@@ -1,0 +1,17 @@
+{
+  "label": "prof-e1-short-S1-warmup",
+  "concurrency": 5,
+  "prompt_tokens_approx": 1000,
+  "max_tokens": 256,
+  "wall_s": 2.42,
+  "ok": 5,
+  "failed": 0,
+  "total_out_tokens": 1280,
+  "aggregate_tok_s": 528.2,
+  "per_stream_tok_s_median": 201.6,
+  "per_stream_tok_s_min": 151.3,
+  "per_stream_tok_s_max": 235.8,
+  "prompt_tokens_median": 907,
+  "ttft_s_median": 1.1,
+  "ttft_s_max": 1.11
+}
