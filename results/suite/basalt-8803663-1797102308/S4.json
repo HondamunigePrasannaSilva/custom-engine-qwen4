@@ -1,0 +1,17 @@
+{
+  "label": "basalt-8803663-S4",
+  "concurrency": 5,
+  "prompt_tokens_approx": 550000,
+  "max_tokens": 2048,
+  "wall_s": 15.32,
+  "ok": 5,
+  "failed": 0,
+  "total_out_tokens": 9526,
+  "aggregate_tok_s": 621.8,
+  "per_stream_tok_s_median": 151.2,
+  "per_stream_tok_s_min": 122.7,
+  "per_stream_tok_s_max": 159.6,
+  "prompt_tokens_median": 467942,
+  "ttft_s_median": 1.08,
+  "ttft_s_max": 1.15
+}

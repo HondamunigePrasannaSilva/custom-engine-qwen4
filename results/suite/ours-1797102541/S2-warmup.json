@@ -1,0 +1,17 @@
+{
+  "label": "ours-S2-warmup",
+  "concurrency": 5,
+  "prompt_tokens_approx": 1000,
+  "max_tokens": 256,
+  "wall_s": 1.53,
+  "ok": 5,
+  "failed": 0,
+  "total_out_tokens": 1280,
+  "aggregate_tok_s": 834.3,
+  "per_stream_tok_s_median": 293.8,
+  "per_stream_tok_s_min": 207.3,
+  "per_stream_tok_s_max": 308.4,
+  "prompt_tokens_median": 997,
+  "ttft_s_median": 0.54,
+  "ttft_s_max": 0.58
+}

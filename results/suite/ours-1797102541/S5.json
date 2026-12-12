@@ -1,0 +1,17 @@
+{
+  "label": "ours-S5",
+  "concurrency": 5,
+  "prompt_tokens_approx": 599000,
+  "max_tokens": 2048,
+  "wall_s": 18.07,
+  "ok": 5,
+  "failed": 0,
+  "total_out_tokens": 8705,
+  "aggregate_tok_s": 481.6,
+  "per_stream_tok_s_median": 114.2,
+  "per_stream_tok_s_min": 107.3,
+  "per_stream_tok_s_max": 134.9,
+  "prompt_tokens_median": 509479,
+  "ttft_s_median": 1.84,
+  "ttft_s_max": 2.0
+}

@@ -1,0 +1,14 @@
+{
+  "label": "ours-S5-read",
+  "concurrency": 5,
+  "prompt_tokens_approx": 599000,
+  "max_tokens": 1,
+  "wall_s": 90.28,
+  "ok": 5,
+  "failed": 0,
+  "total_out_tokens": 5,
+  "aggregate_tok_s": 0.1,
+  "prompt_tokens_median": 509479,
+  "ttft_s_median": 54.65,
+  "ttft_s_max": 89.71
+}

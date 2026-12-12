@@ -1,0 +1,17 @@
+{
+  "label": "basalt-8803663-S1-warmup",
+  "concurrency": 5,
+  "prompt_tokens_approx": 1000,
+  "max_tokens": 256,
+  "wall_s": 1.9,
+  "ok": 5,
+  "failed": 0,
+  "total_out_tokens": 1280,
+  "aggregate_tok_s": 675.1,
+  "per_stream_tok_s_median": 293.1,
+  "per_stream_tok_s_min": 214.7,
+  "per_stream_tok_s_max": 309.0,
+  "prompt_tokens_median": 896,
+  "ttft_s_median": 0.96,
+  "ttft_s_max": 0.96
+}
