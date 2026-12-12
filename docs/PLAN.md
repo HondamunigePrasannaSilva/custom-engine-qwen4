@@ -103,6 +103,20 @@ each one kept only if it measurably beats unmodified Basalt and costs no quality
 What the long-context run shows: the KV pool grows on the card and pushes experts to RAM; 16-19% of routed experts
 then miss the card and run **on the CPU** (`hit=81-84%`, `pcie=0%`). At 1K every expert is on the card.
 
+### Results so far (GPU 0 only, per agent median / min, tok/s; raw files in `results/suite/`)
+
+| | S1 5x1K | S2 5x1K code | S3 cold 5x468K first token | S4 5x468K | S5 5x510K |
+|---|---:|---:|---:|---:|---:|
+| Strata 0.2.29 | 39.5 / 38.5 | - | 845 s / 1,405 s | 1.1 / 0.6 | - |
+| Basalt 8803663 | 330 / 292 | 323 / 314 | 47 s / 79 s | 151 / 123 | 123 / 107 |
+| ours, as Basalt | 333 / 322 | 311 / 298 | 47 s / 80 s | 149 / 137 | 114 / 107 |
+| ours, E1 `--kv-resident 131072` | - | - | 51 s / 84 s | 176 / 157 | 177 / 153 |
+| **ours, E1 `--kv-resident 262144`** | 315 / 278 | 292 / 266 | 50 s / 82 s | **192 / 165** | **191 / 157** |
+
+E1 keeps 262,144 cells of each agent's KV on the card and the rest in pinned RAM: every routed expert stays on
+the card (hit 100%, against 74-80% at S5 without it), for about 5% at short prompts. It is the one-card
+configuration from here on; Basalt with the same flag would do the same - the changes below are what is ours.
+
 ### B - the benchmark (every engine, every change)
 
 `scripts/bench_suite.sh ENGINE` runs, against one server on **GPU 0 only** (`CUDA_VISIBLE_DEVICES=0`) - every

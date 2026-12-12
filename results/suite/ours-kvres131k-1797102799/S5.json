@@ -1,0 +1,17 @@
+{
+  "label": "ours-kvres131k-S5",
+  "concurrency": 5,
+  "prompt_tokens_approx": 599000,
+  "max_tokens": 2048,
+  "wall_s": 10.85,
+  "ok": 5,
+  "failed": 0,
+  "total_out_tokens": 7668,
+  "aggregate_tok_s": 706.5,
+  "per_stream_tok_s_median": 177.2,
+  "per_stream_tok_s_min": 153.0,
+  "per_stream_tok_s_max": 228.8,
+  "prompt_tokens_median": 509977,
+  "ttft_s_median": 1.12,
+  "ttft_s_max": 1.25
+}

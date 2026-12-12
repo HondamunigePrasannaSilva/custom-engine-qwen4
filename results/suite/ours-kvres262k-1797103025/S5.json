@@ -1,0 +1,17 @@
+{
+  "label": "ours-kvres262k-S5",
+  "concurrency": 5,
+  "prompt_tokens_approx": 599000,
+  "max_tokens": 2048,
+  "wall_s": 12.12,
+  "ok": 5,
+  "failed": 0,
+  "total_out_tokens": 7789,
+  "aggregate_tok_s": 642.7,
+  "per_stream_tok_s_median": 191.0,
+  "per_stream_tok_s_min": 156.6,
+  "per_stream_tok_s_max": 204.6,
+  "prompt_tokens_median": 509392,
+  "ttft_s_median": 1.11,
+  "ttft_s_max": 1.19
+}

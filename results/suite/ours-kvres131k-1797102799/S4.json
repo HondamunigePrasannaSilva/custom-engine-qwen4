@@ -1,0 +1,17 @@
+{
+  "label": "ours-kvres131k-S4",
+  "concurrency": 5,
+  "prompt_tokens_approx": 550000,
+  "max_tokens": 2048,
+  "wall_s": 11.24,
+  "ok": 5,
+  "failed": 0,
+  "total_out_tokens": 8409,
+  "aggregate_tok_s": 748.1,
+  "per_stream_tok_s_median": 176.1,
+  "per_stream_tok_s_min": 157.3,
+  "per_stream_tok_s_max": 208.6,
+  "prompt_tokens_median": 467804,
+  "ttft_s_median": 0.86,
+  "ttft_s_max": 1.03
+}

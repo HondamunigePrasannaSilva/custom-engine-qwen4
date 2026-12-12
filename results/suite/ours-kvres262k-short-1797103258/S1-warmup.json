@@ -1,0 +1,17 @@
+{
+  "label": "ours-kvres262k-short-S1-warmup",
+  "concurrency": 5,
+  "prompt_tokens_approx": 1000,
+  "max_tokens": 256,
+  "wall_s": 2.12,
+  "ok": 5,
+  "failed": 0,
+  "total_out_tokens": 1280,
+  "aggregate_tok_s": 604.8,
+  "per_stream_tok_s_median": 246.6,
+  "per_stream_tok_s_min": 176.6,
+  "per_stream_tok_s_max": 255.0,
+  "prompt_tokens_median": 886,
+  "ttft_s_median": 1.08,
+  "ttft_s_max": 1.08
+}
