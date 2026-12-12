@@ -105,7 +105,8 @@ then miss the card and run **on the CPU** (`hit=81-84%`, `pcie=0%`). At 1K every
 
 ### B - the benchmark (every engine, every change)
 
-`scripts/bench_suite.sh ENGINE` runs, against one server on GPU 0 (and the 10 GB peer where the run says so):
+`scripts/bench_suite.sh ENGINE` runs, against one server on **GPU 0 only** (`CUDA_VISIBLE_DEVICES=0`) - every
+engine, every comparison:
 
 | id | scenario | reported |
 |---|---|---|
@@ -136,8 +137,9 @@ cannot reach.
    kernels at long context, overlap of the n-gram table reads.
 3. **Drafting for code and tool calls:** DFlash 2 vs MTP per S2, draft length.
 4. **Decode kernels** that the S4 profile ranks first.
-5. **Last: the second card, at most 10 GB** (`--gpu-mode peer`, capped with `peer-reserve-mib`), on top of
-   the best one-card setup: what it adds at S4/S5.
+5. **Last, and outside the comparison: the second card, at most 10 GB** (`--gpu-mode peer`, capped with
+   `peer-reserve-mib`), on top of the best one-card setup: what it adds at S4/S5, reported on its own. The
+   benchmark against Basalt and Strata stays one card.
 
 Rule: a change is kept only if S1-S4 are not worse than Basalt and the one it targets is better, and the quality
 suite (`docs/precision/quality-suite.md`) shows no KLD regression; otherwise it is reverted. Results go in
