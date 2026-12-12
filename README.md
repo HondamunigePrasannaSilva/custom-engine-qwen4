@@ -133,6 +133,14 @@ Done when `per_stream_tok_s_median >= 100` with `ok == 5`, and the same holds at
 The harness runs today against any OpenAI-compatible server, so the baseline is
 reproducible before a line of CUDA is written.
 
+## Kernel-writing reference
+
+The HuggingFace `cuda-kernels` skill is vendored at `.claude/skills/cuda-kernels/` for
+its CUDA craft (vectorised loads, warp-shuffle reductions, tiling). Its build model -
+PyTorch ABI3 extensions via kernel-builder and Nix, targeting sm_90/sm_80/sm_75 - does
+**not** apply to this engine, which is standalone C++/CUDA on sm_120a with no PyTorch at
+runtime. See [docs/KERNEL-SKILL.md](docs/KERNEL-SKILL.md) for what is taken and what is not.
+
 ## Reuse from the Inkling engine
 
 Serving, chat/text, core allocator and the CMake/CUDA bootstrap port over well
