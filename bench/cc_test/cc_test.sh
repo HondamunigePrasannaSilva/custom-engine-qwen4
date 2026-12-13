@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Claude Code end-to-end test against a running engine: N `claude -p` sessions at once, each on its own scratch copy.
-#   tools/cc_test/cc_test.sh fix N     # fix 3 bugs in a small package until its 4 tests pass
-#   tools/cc_test/cc_test.sh big N     # read ~150K tokens of source (29 files of serve/) in full, then count each file's
+#   bench/cc_test/cc_test.sh fix N     # fix 3 bugs in a small package until its 4 tests pass
+#   bench/cc_test/cc_test.sh big N     # read ~150K tokens of source (29 files of serve/) in full, then count each file's
 #                                      # top-level functions exactly (graded against the real counts)
 # Environment: BASE_URL (default http://127.0.0.1:8002), KEY_FILE (required: one key per line, or tools/keys.py's
 # "name: key" lines; session i uses line i, cycling - the server's --api-key-file, or one team user each),
@@ -21,7 +21,7 @@ mkdir -p "$WORK" "$OUT"
 TPL="$WORK/template-$MODE"
 if [ ! -d "$TPL" ]; then
   [ -x "$WORK/venv/bin/python" ] || { uv venv -q --python 3.12 "$WORK/venv" && uv pip install -q --python "$WORK/venv/bin/python" pytest; }
-  cp -r "$ROOT/tools/cc_test/textkit_project" "$TPL"
+  cp -r "$ROOT/bench/cc_test/textkit_project" "$TPL"
   printf '#!/bin/sh\ncd "$(dirname "$0")" && exec %s -m pytest -q -p no:cacheprovider "$@"\n' "$WORK/venv/bin/python" > "$TPL/run_tests.sh"
   chmod +x "$TPL/run_tests.sh"
   if [ "$MODE" = big ]; then
@@ -84,8 +84,8 @@ print(f"{right}/{len(truth)} files exact, total abs error {sum(abs((ans.get(f) o
 EOF
 )
   fi
-  python3 "$ROOT/tools/cc_test/transcript.py" "$dir.jsonl" > "$OUT/session$i.txt"
-  echo "session $i: exit $rc, $(python3 -c "print(round($t1 - $t0, 1))") s, $(python3 "$ROOT/tools/cc_test/transcript.py" --stats "$dir.jsonl"), $grade" \
+  python3 "$ROOT/bench/cc_test/transcript.py" "$dir.jsonl" > "$OUT/session$i.txt"
+  echo "session $i: exit $rc, $(python3 -c "print(round($t1 - $t0, 1))") s, $(python3 "$ROOT/bench/cc_test/transcript.py" --stats "$dir.jsonl"), $grade" \
     | tee "$OUT/session$i.summary"
 }
 

@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """The README's plots, from the raw benchmark files in results/.
 
-  uv run --with matplotlib python tools/plot_results.py        # writes docs/img/*.png
+  uv run --with matplotlib python bench/plot_results.py        # writes docs/img/*.png
 
-One style for every figure, the same as the diagrams (tools/diagrams.py): paper background, ink text, ours in dark
+One style for every figure, the same as the diagrams (bench/diagrams.py): paper background, ink text, ours in dark
 green, the engines it is compared with in grays, every line and bar named on the plot itself rather than in a legend.
 Which result folder each bar reads is listed in RUNS below (the newest folder of each label is used).
 """
@@ -268,9 +268,9 @@ def before_after_plot(change, before, after, fname, title):
 
 
 def quality_plot(before, after, fname, title):
-    """A change's quality, before vs after on the same fixed token streams (tools/ab_kld.py): the change in mean
+    """A change's quality, before vs after on the same fixed token streams (bench/ab_kld.py): the change in mean
     next-token loss at each context with its 95% interval (0 = no change), and how often the top token is the same."""
-    sys.path.insert(0, str(ROOT / "tools"))
+    sys.path.insert(0, str(ROOT / "bench"))
     from ab_kld import parse
     pts = []
     for b_dir, a_dir in ((before, after), (before + "-512k", after + "-512k")):

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """A/B quality check of an engine change: the same long token streams scored by two builds, compared row by row.
 
-  tools/ab_kld.py run --out results/quality/NAME [--engine bin/basalt] [--pack PACK] [--gpu 0] [engine flags...]
-  tools/ab_kld.py compare results/quality/BEFORE results/quality/AFTER
+  bench/ab_kld.py run --out results/quality/NAME [--engine bin/basalt] [--pack PACK] [--gpu 0] [engine flags...]
+  bench/ab_kld.py compare results/quality/BEFORE results/quality/AFTER
 
 `run` builds fixed token streams from the repo's source files at a pinned commit (--corpus-rev, so edits to the working
 tree cannot change the text between an A and a B run), one per context length

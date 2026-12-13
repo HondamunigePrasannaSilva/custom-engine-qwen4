@@ -11,11 +11,11 @@ against the target, and close whatever gap remains.
 
 ## Done
 
-- **Phase 0 - harness.** `tools/bench.py` (acceptance gate), `tools/compare.py` (vs Strata),
+- **Phase 0 - harness.** `bench/bench.py` (acceptance gate), `bench/compare.py` (vs Strata),
   architecture read from the real `config.json`, Strata baseline in `PERFORMANCE.md`.
 - **Phase 1a - private toolchain.** uv, cmake 4.4.4, ninja 1.13.2, CUDA 13.4.92 inside the
   repo, pinned in `runtime-manifest.json`. sm_120 kernels build and run; 1700 GB/s measured.
-- **Phase 1b - load plan.** `tools/inventory.py`: 64,361 tensors in 33 shards, all claimed;
+- **Phase 1b - load plan.** `bench/inventory.py`: 64,361 tensors in 33 shards, all claimed;
   `layer_types` verified against the weights. Found the trunk `hyper_connection_mixer`.
 - **Checkpoint.** `Qwen/Qwen4-35B-A3B-FP8` revision `96ea0a8`, 60.2 GB, downloaded.
 - **Basalt extract.** 1,112 C++/CUDA files chosen from the compiler's dependency records of
@@ -44,14 +44,14 @@ Recipe: [model-file/qwen4-35b-a3b.md](model-file/qwen4-35b-a3b.md), from our FP8
 
 ## Phase 2 - measure against the target
 
-Fix `tools/bench.py` first: it sends all 5 requests the same prompt (the per-request text is
+Fix `bench/bench.py` first: it sends all 5 requests the same prompt (the per-request text is
 at the end), so prefix reuse shares the whole 512K and inflates the result; and it counts SSE
 chunks as tokens, which undercounts when a drafter sends several tokens per chunk.
 
 - `bench.py --concurrency 5` at 1K and at 500K prompt tokens, distinct prompts per stream.
 - One GPU and two (`gpu-mode peer` / `split`); `--kv int8` vs `nvfp4`; `--kv-resident` if
   5 x 512K does not fit (KV is ~31 GB at int8, ~18 GB at NVFP4, beside the weights).
-- Same scenarios against Strata with `tools/compare.py` (start Strata only for the run).
+- Same scenarios against Strata with `bench/compare.py` (start Strata only for the run).
 - **Gate:** `per_stream_tok_s_median >= 100`, `ok == 5`, at both 1K and 500K.
 
 Budget note from the review: per stream and token, the delta-net state is 120 MiB of traffic
@@ -132,7 +132,7 @@ bit for bit (`qsa_seg_scores_bench` pins the scores' hash, `qsa_seg_parity` pass
 
 ### B - the benchmark (every engine, every change)
 
-`scripts/bench_suite.sh ENGINE` runs, against one server on **GPU 0 only** (`CUDA_VISIBLE_DEVICES=0`) - every
+`bench/bench_suite.sh ENGINE` runs, against one server on **GPU 0 only** (`CUDA_VISIBLE_DEVICES=0`) - every
 engine, every comparison:
 
 | id | scenario | reported |
@@ -184,7 +184,7 @@ suite (`docs/precision/quality-suite.md`) shows no KLD regression; otherwise it 
 ### Profile after C2 (2026-12-13, GPU 0, 5 agents)
 
 Where a decode round goes, from `--profile` (512K) and an Nsight Systems trace (32K, kernel time exclusive of the
-PDL overlap; `WRAP="nsys launch ..." scripts/suite_engine.sh`):
+PDL overlap; `WRAP="nsys launch ..." bench/suite_engine.sh`):
 
 | part | 32K, us a round | 512K, ms a window | note |
 |---|---|---|---|

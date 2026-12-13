@@ -105,12 +105,12 @@ Observed on this box, from the engine's own logs:
 
 ## Head-to-head against Strata
 
-`tools/compare.py` runs identical scenarios against several OpenAI-compatible endpoints
+`bench/compare.py` runs identical scenarios against several OpenAI-compatible endpoints
 and judges them against the target. An endpoint that is down is reported as
 "not running", which is the expected state for this engine until the model layer lands.
 
 ```bash
-python3 tools/compare.py \
+python3 bench/compare.py \
   --engine "strata,http://127.0.0.1:8001/v1,qwen4-35b-a3b-ultra,$STRATA_API_KEY" \
   --engine "qwen4-ingine,http://127.0.0.1:8002/v1,qwen4" \
   --scenario 1x1024 --scenario 5x1024
@@ -139,11 +139,11 @@ Two caveats on reading this table:
 
 ## Acceptance test
 
-`tools/bench.py` is the gate. It speaks the OpenAI API, streams, and reports per-stream
+`bench/bench.py` is the gate. It speaks the OpenAI API, streams, and reports per-stream
 and aggregate tok/s plus TTFT. The build is done when:
 
 ```
-python3 tools/bench.py --base-url http://127.0.0.1:8002/v1 --model qwen4 \
+python3 bench/bench.py --base-url http://127.0.0.1:8002/v1 --model qwen4 \
   --concurrency 5 --prompt-tokens 1024 --max-tokens 256
 # per_stream_tok_s_median >= 100, ok == 5
 ```
@@ -162,7 +162,7 @@ CUDA_VISIBLE_DEVICES=0 bin/basalt serve Qwen4-35B-A3B-NVFP4.basalt --python .ven
 Load: 19.1 GiB on the card, n-gram table 10.7 GiB in RAM; the KV pool grows on the card to 17.6 GiB, pushing
 experts to RAM as it does (expert cache hit 81-84% at 5 x 468K). GPU 1 unused. Default drafter (DFlash 2).
 
-| scenario (`tools/bench.py`, distinct prompt per stream) | per stream median / min | aggregate | TTFT |
+| scenario (`bench/bench.py`, distinct prompt per stream) | per stream median / min | aggregate | TTFT |
 |---|---:|---:|---:|
 | 5 x 0.9K prompt, 1K out | 380 / 297 tok/s | 1,164 tok/s | 1.0 s |
 | 5 x 468K prompt, contexts already read, all 5 decoding at once, 2K out | **149 / 124 tok/s** | 520 tok/s | 3.1 s |

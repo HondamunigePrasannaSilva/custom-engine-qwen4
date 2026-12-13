@@ -53,8 +53,8 @@ lookups hit the card, and the rest cross PCIe every token. With it, every lookup
 **Setup.** One RTX 5090 (GPU 0), Threadripper 7960X, 123 GB RAM. Five agents at once, each with its own synthetic
 prompt, 2,048 tokens out. We compare against Basalt with the same pack and flags, vLLM (`vllm/vllm-openai:qwen4`,
 NVFP4) and Strata 0.2.29. **Tokens per agent** means all output tokens / wall time / 5, so waiting counts. Repeat
-runs vary by about 5%, and up to 10% at 512K. Full tables and how to reproduce them are in
-[docs/RESULTS.md](docs/RESULTS.md).
+runs vary by about 5%, and up to 10% at 512K. Every benchmark, plot and diagram script is in [bench/](bench/); full
+tables and how to reproduce them are in [docs/RESULTS.md](docs/RESULTS.md).
 
 ### 1. Decode speed vs context
 
@@ -100,7 +100,7 @@ as noise. The top token matched 96.6-98.7% of the time. We found no sign of a qu
 
 ### 4. Claude Code end to end
 
-`tools/cc_test/cc_test.sh` runs N real `claude -p` sessions at once and checks their work afterwards.
+`bench/cc_test/cc_test.sh` runs N real `claude -p` sessions at once and checks their work afterwards.
 
 | task (5 sessions at once) | result | per session |
 |---|---|---|

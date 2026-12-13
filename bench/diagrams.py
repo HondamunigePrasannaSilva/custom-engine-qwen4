@@ -1,7 +1,7 @@
 """The README's architecture diagrams, as SVG, in the diagram-design style (github.com/cathrynlavery/diagram-design):
 paper background, ink text, one accent for what this repo changed, orthogonal arrows, every coordinate on a 4 px grid.
 
-  python3 tools/diagrams.py        # writes docs/img/architecture.svg and docs/img/decode_step.svg
+  python3 bench/diagrams.py        # writes docs/img/architecture.svg and docs/img/decode_step.svg
 """
 from pathlib import Path
 

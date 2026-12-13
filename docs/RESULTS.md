@@ -2,8 +2,8 @@
 
 Qwen4-35B-A3B, **5 concurrent agents, up to 512K context each, one RTX 5090.** Target: 100-150 tok/s per agent.
 
-Every number here was measured on the same machine with the same client (`tools/bench.py` through
-`scripts/bench_suite.sh`), one engine at a time, on **GPU 0 only** (`CUDA_VISIBLE_DEVICES=0`). Raw JSON and the
+Every number here was measured on the same machine with the same client (`bench/bench.py` through
+`bench/bench_suite.sh`), one engine at a time, on **GPU 0 only** (`CUDA_VISIBLE_DEVICES=0`). Raw JSON and the
 servers' per-request log lines are in [`results/`](../results/); each table row names its folder.
 
 ## Summary
@@ -33,7 +33,7 @@ Per agent, median / slowest of the five, tok/s. S3 is time to first token (media
 
 ## Context sweep: 5 agents at 32K-512K
 
-`scripts/bench_suite.sh LABEL URL MODEL SWEEP` (`scripts/sweep_all.sh` for every engine, `scripts/suite_vllm.sh` for
+`bench/bench_suite.sh LABEL URL MODEL SWEEP` (`bench/sweep_all.sh` for every engine, `bench/suite_vllm.sh` for
 vLLM). Per context: 5 fresh prompts with 1 token out (the cold start), then the same prompts - their contexts
 cached - with 2048 tokens out. GPU 0 only, one run each.
 
@@ -145,7 +145,7 @@ Kernel (`qsa_seg_scores_bench`, 200 iterations, the same session): 5 x 510K x 15
 bench now checks sampled scores (and every row's last two blocks) against a double-precision reference on the same
 BF16 keys (0 off at 1e-4 relative) and pins the new hash.
 
-**Quality** (`tools/ab_kld.py`): fixed token streams cut from the repo's sources at commit 737b167 (so editing the
+**Quality** (`bench/ab_kld.py`): fixed token streams cut from the repo's sources at commit 737b167 (so editing the
 tree cannot change the text), read to 32K / 64K / 128K / 256K / 508K and then 2,047 tokens teacher-forced through
 16-token verify windows; every row's top-64 log-probabilities from both builds are compared. A second run of the before
 build gave identical rows (`compare-before-repeat.json`: KLD 0, 100% same top token), so every difference is the
@@ -171,7 +171,7 @@ well, and `pdl_order` needs `cuobjdump`, which this toolkit does not ship.
 
 ## Claude Code end to end
 
-`tools/cc_test/cc_test.sh MODE N` runs N real Claude Code sessions (`claude -p`, Claude Code 2.1.346) at once
+`bench/cc_test/cc_test.sh MODE N` runs N real Claude Code sessions (`claude -p`, Claude Code 2.1.346) at once
 against the engine, each on its own scratch copy, with an empty environment and its own config directory (the
 user's settings and login are not used), tools limited to file tools (and the project's test script for `fix`).
 Server: GPU 0, `--kv nvfp4 --max-context 524288 --max-running 5 --ple-io ram --kv-resident 262144`, `--api-key-file`.
@@ -223,10 +223,10 @@ Host check is off by design, since the key protects every request).
 ## Reproduce
 
 ```bash
-scripts/suite_engine.sh ours . --kv-resident 262144                                # ours: S1-S5
-scripts/suite_engine.sh basalt ../third-party/basalt --kv-resident 262144          # Basalt checkout with bin/basalt
-SCEN="S4 S5" scripts/suite_engine.sh ours . --kv-resident 262144                   # some scenarios only
-ENGINE_API_KEY=... scripts/bench_suite.sh strata http://127.0.0.1:8001/v1 MODEL    # any running server
+bench/suite_engine.sh ours . --kv-resident 262144                                # ours: S1-S5
+bench/suite_engine.sh basalt ../third-party/basalt --kv-resident 262144          # Basalt checkout with bin/basalt
+SCEN="S4 S5" bench/suite_engine.sh ours . --kv-resident 262144                   # some scenarios only
+ENGINE_API_KEY=... bench/bench_suite.sh strata http://127.0.0.1:8001/v1 MODEL    # any running server
 ```
 
 `suite_engine.sh` starts the server on GPU 0, waits for it, runs the suite, keeps the results and stops it.

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Start one Basalt-family engine on GPU 0 only, run scripts/bench_suite.sh against it, stop it.
-#   scripts/suite_engine.sh LABEL ENGINE_ROOT [extra serve flags...]
-#   e.g. scripts/suite_engine.sh basalt-8803663 ../third-party/basalt
-#        scripts/suite_engine.sh ours .
+# Start one Basalt-family engine on GPU 0 only, run bench/bench_suite.sh against it, stop it.
+#   bench/suite_engine.sh LABEL ENGINE_ROOT [extra serve flags...]
+#   e.g. bench/suite_engine.sh basalt-8803663 ../third-party/basalt
+#        bench/suite_engine.sh ours .
 # PACK, PORT, SCEN (default S1-S5), SEED_BASE and WRAP (a command the server runs under, e.g. nsys launch ...) can be set
 # in the environment.
 set -euo pipefail
@@ -22,7 +22,7 @@ for _ in $(seq 1 120); do
   sleep 3
 done
 grep -E "\[server\] (loaded|kv |auto )" "$LOG" || true
-"$ROOT/scripts/bench_suite.sh" "$LABEL" "http://127.0.0.1:$PORT/v1" Qwen4-35B-A3B ${SCEN:-}
+"$ROOT/bench/bench_suite.sh" "$LABEL" "http://127.0.0.1:$PORT/v1" Qwen4-35B-A3B ${SCEN:-}
 OUTDIR=$(ls -dt "$ROOT"/results/suite/"$LABEL"-* | head -1)
 grep -E "\[server\] (loaded|kv |auto |s[0-9] done)" "$LOG" > "$OUTDIR/server.log" || true
 echo "server lines: $OUTDIR/server.log"

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# vLLM (Docker image vllm/vllm-openai:qwen4) on GPU 0 only, through scripts/bench_suite.sh, then stopped.
-#   scripts/suite_vllm.sh LABEL [extra vLLM flags...]
-#   e.g. scripts/suite_vllm.sh vllm
-#        scripts/suite_vllm.sh vllm-mtp --speculative-config '{"method":"mtp","num_speculative_tokens":3}'
+# vLLM (Docker image vllm/vllm-openai:qwen4) on GPU 0 only, through bench/bench_suite.sh, then stopped.
+#   bench/suite_vllm.sh LABEL [extra vLLM flags...]
+#   e.g. bench/suite_vllm.sh vllm
+#        bench/suite_vllm.sh vllm-mtp --speculative-config '{"method":"mtp","num_speculative_tokens":3}'
 # MODEL_DIR (default ../models/Qwen4-35B-A3B-NVFP4), PORT (8004), SCEN, SEED_BASE as in bench_suite.sh.
 # The flags are those of the box's own vLLM service (/home/prasanna/vllm/docker-compose.yml) with one card instead
 # of two: --tensor-parallel-size 1, --max-num-seqs 5, --max-model-len 524288. The n-gram (PLE) table goes to pinned
@@ -31,7 +31,7 @@ for _ in $(seq 1 720); do
   sleep 5
 done
 docker logs "$NAME" 2>&1 | grep -iE "KV cache|maximum concurrency|model weights took|GPU KV" | tail -5 || true
-"$ROOT/scripts/bench_suite.sh" "$LABEL" "http://127.0.0.1:$PORT/v1" qwen4 ${SCEN:-}
+"$ROOT/bench/bench_suite.sh" "$LABEL" "http://127.0.0.1:$PORT/v1" qwen4 ${SCEN:-}
 OUTDIR=$(ls -dt "$ROOT"/results/suite/"$LABEL"-* | head -1)
 docker logs "$NAME" 2>&1 | grep -iE "KV cache|maximum concurrency|model weights|throughput|preempt" > "$OUTDIR/server.log" || true
 echo "server lines: $OUTDIR/server.log"

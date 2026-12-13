@@ -4,7 +4,7 @@
 Runs identical scenarios against each endpoint and prints a comparison table plus
 a verdict against the project target (5 concurrent agents, >=100 tok/s each).
 
-  python3 tools/compare.py \
+  python3 bench/compare.py \
     --engine strata,http://127.0.0.1:8001/v1,qwen4-35b-a3b-ultra,$KEY \
     --engine ingine,http://127.0.0.1:8002/v1,qwen4 \
     --scenario 1x1024 --scenario 5x1024
