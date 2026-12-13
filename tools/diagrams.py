@@ -176,7 +176,7 @@ def decode_step():
     s.node(572, 196, 152, 56, "Sparse attention", "only those blocks")
     s.node(776, 164, 200, 72, "Routed experts", "NVFP4 · 3.2 ms", sub2="biggest part of a step")
     s.callout(196, 300, ["Scoring reads every agent's whole index each step,",
-                         "so it grows with context; C3 halved it at 512K."])
+                         "so it grows with context; Half-width keys halved it at 512K."])
     s.callout(776, 276, ["Drafter 1.2 ms, output", "head 0.34 ms per window."], color=MUTED)
     s.legend(372, [("accent-box", "changed in this repo"), ("box", "from Basalt"), ("muted", "data flow")])
     s.write("decode_step.svg")

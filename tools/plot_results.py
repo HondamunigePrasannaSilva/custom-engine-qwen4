@@ -117,10 +117,10 @@ def cold_plot():
 
 
 def kernel_plot():
-    """The QSA indexer block scores (C1, C2, C3) at 5 agents x 510K, 15 rows: microseconds a layer."""
+    """The QSA indexer block scores (Butterfly, Twin trees, Half-width keys) at 5 agents x 510K, 15 rows: microseconds a layer."""
     text = (RES / "kernels" / "qsa_seg_scores.txt").read_text()
-    names = {"basalt-8803663": ("Basalt 8803663", OTHER), "C1": ("C1 Butterfly", OURS),
-             "C2": ("C2 Twin trees", OURS), "C3": ("C3 Half-width keys", OURS)}
+    names = {"basalt-8803663": ("Basalt 8803663", OTHER), "C1": ("Butterfly", OURS),
+             "C2": ("Twin trees", OURS), "C3": ("Half-width keys", OURS)}
     rows = []
     for part in text.split("## ")[1:]:
         key = part.split()[0]
@@ -129,7 +129,7 @@ def kernel_plot():
             rows.append((names[key][0], float(m.group(1)), names[key][1], ""))
     fig, ax = plt.subplots(figsize=(8.6, 2.3))
     hbars(ax, rows, "us", 480, note="QSA indexer block scores, 5 agents x 510K, one layer")
-    ax.set_xlabel("us per layer, 10 layers a step (lower is better); C1, C2 bit-identical, C3 BF16 keys", fontsize=9, color=MUTED)
+    ax.set_xlabel("us per layer, 10 layers a step (lower is better); Butterfly, Twin trees bit-identical", fontsize=9, color=MUTED)
     fig.tight_layout()
     fig.savefig(OUT / "indexer_scores_kernel.png", dpi=160, facecolor=PAPER)
     plt.close(fig)
@@ -306,11 +306,11 @@ if __name__ == "__main__":
     decode_plot()
     cold_plot()
     kernel_plot()
-    before_after_plot("C3: BF16 pooled indexer keys + a lane per key block. 5 agents, GPU 0, same flags; dots are single runs.",
+    before_after_plot("Half-width keys: BF16 pooled indexer keys + a lane per key block. 5 agents, GPU 0, same flags; dots are single runs.",
                       "ours-before-idxbf16", "ours-after-idxbf16", "c3_before_after.png",
-                      "C3 Half-width keys, before and after: tokens per agent")
+                      "Half-width keys, before and after: tokens per agent")
     quality_plot("before-bf16idx", "after-bf16idx", "c3_quality.png",
-                 "C3 Half-width keys, quality: BF16 against FP32 keys")
+                 "Half-width keys, quality: BF16 against FP32 keys")
     # (a): all five agents' tokens / wall time / 5, so an engine that serves agents in turns gets no credit for the wait
     sweep_figure("sweep_decode.png", [
         ("(a) Tokens per agent", "per_agent_incl_wait", False, "tok/s per agent, waiting included"),

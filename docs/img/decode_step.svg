@@ -47,7 +47,7 @@
 <text x="876" y="206" fill="#4f5d75" font-size="9.5" font-family="'Geist Mono', 'SF Mono', Menlo, Consolas, 'DejaVu Sans Mono', monospace" text-anchor="middle">NVFP4 · 3.2 ms</text>
 <text x="876" y="219" fill="#4f5d75" font-size="9.5" font-family="'Geist Mono', 'SF Mono', Menlo, Consolas, 'DejaVu Sans Mono', monospace" text-anchor="middle">biggest part of a step</text>
 <text x="196" y="300" fill="#2d3142" font-size="14" font-style="italic" font-family="'Instrument Serif', Georgia, 'Times New Roman', 'DejaVu Serif', serif">Scoring reads every agent's whole index each step,</text>
-<text x="196" y="316" fill="#2d3142" font-size="14" font-style="italic" font-family="'Instrument Serif', Georgia, 'Times New Roman', 'DejaVu Serif', serif">so it grows with context; C3 halved it at 512K.</text>
+<text x="196" y="316" fill="#2d3142" font-size="14" font-style="italic" font-family="'Instrument Serif', Georgia, 'Times New Roman', 'DejaVu Serif', serif">so it grows with context; Half-width keys halved it at 512K.</text>
 <text x="776" y="276" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Instrument Serif', Georgia, 'Times New Roman', 'DejaVu Serif', serif">Drafter 1.2 ms, output</text>
 <text x="776" y="292" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Instrument Serif', Georgia, 'Times New Roman', 'DejaVu Serif', serif">head 0.34 ms per window.</text>
 <line x1="24" y1="372" x2="976" y2="372" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>

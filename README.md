@@ -39,7 +39,7 @@ on a 5090. vLLM, for example, has room for only 313K tokens of KV in total. Thes
 | **4-bit KV cache** (`--kv nvfp4`) | 5 × 512K is ~18 GB instead of ~31 GB at int8 | |
 | **Half of each context in RAM** (`--kv-resident 262144`) | each agent's first 256K tokens stay on the card (9.0 GiB for five); the rest lives in pinned RAM, and only the blocks the indexer picks are streamed in | prompt reading slightly slower below 512K (5.4 vs 4.8 s at 32K) |
 | **n-gram table in RAM** (`--ple-io ram`) | 10.7 GiB off the card; each token reads only a few rows of it | |
-| **BF16 indexer keys** (C3, below) | ~1.6 GB at 5 × 512K | none measurable |
+| **BF16 indexer keys** (Half-width keys, below) | ~1.6 GB at 5 × 512K | none measurable |
 | **Five slots, no more** (`--max-running 5`) | bounds the KV and per-slot buffers; a sixth request waits | |
 
 The result after loading: 19.0 GiB of weights on the card, with 10,202 of the 10,240 experts resident and 38
@@ -60,7 +60,7 @@ runs vary by about 5%, and up to 10% at 512K. Full tables and how to reproduce t
 
 ![Figure 1](docs/img/sweep_decode.png)
 
-| context | Strata | vLLM | Basalt, same flags | ours (C2) |
+| context | Strata | vLLM | Basalt, same flags | ours (Twin trees) |
 |---|---:|---:|---:|---:|
 | 32K | 15 | 117 | 263 | 260 |
 | 128K | 3 | 33 | 214 | 234 |
@@ -68,7 +68,7 @@ runs vary by about 5%, and up to 10% at 512K. Full tables and how to reproduce t
 | 512K | not run | does not fit | 134 | **150** |
 
 Up to 256K, ours and Basalt are within noise; repeats at 256K gave 239/199/200 vs 221/201/182. At 512K, where the
-indexer dominates, ours is ahead, and with C3 it reaches 174. vLLM serves agents in turns from 128K on.
+indexer dominates, ours is ahead, and with Half-width keys it reaches 174. vLLM serves agents in turns from 128K on.
 
 ### 2. Cold start
 
@@ -77,19 +77,19 @@ indexer dominates, ours is ahead, and with C3 it reaches 174. vLLM serves agents
 Ours and Basalt share the prefill code: 91 s to read five 512K prompts. vLLM is 1.2-2x slower and Strata 12-31x.
 This is paid once per conversation, because later turns hit the cache.
 
-### 3. The indexer kernel: C1, C2, C3
+### 3. The indexer kernel: Butterfly, Twin trees, Half-width keys
 
 | change | idea | scores |
 |---|---|---|
-| **C1 Butterfly** | eight rows' 32 dot products reduced in one transposed butterfly: 31 shuffles instead of 160 | bit-identical |
-| **C2 Twin trees** | two 8-row butterflies interleaved, so their shuffles overlap | bit-identical |
-| **C3 Half-width keys** | keys stored in BF16 instead of FP32 (half the bytes); one lane per key block reads its row once for up to four query rows | measured below |
+| **Butterfly** | eight rows' 32 dot products reduced in one transposed butterfly: 31 shuffles instead of 160 | bit-identical |
+| **Twin trees** | two 8-row butterflies interleaved, so their shuffles overlap | bit-identical |
+| **Half-width keys** | keys stored in BF16 instead of FP32 (half the bytes); one lane per key block reads its row once for up to four query rows | measured below |
 
 ![Figure 3](docs/img/indexer_scores_kernel.png)
 
 ![Figure 4](docs/img/c3_before_after.png)
 
-C3 brings the kernel from 272 to 135 µs per layer, and 512K serving from 145 to 174 tok/s per agent (+21%). At
+Half-width keys brings the kernel from 272 to 135 µs per layer, and 512K serving from 145 to 174 tok/s per agent (+21%). At
 shorter contexts the indexer is a smaller part of the step, so the gain is smaller.
 
 ![Figure 5](docs/img/c3_quality.png)
@@ -111,7 +111,7 @@ as noise. The top token matched 96.6-98.7% of the time. We found no sign of a qu
 79-99% of each request came from the cache. Long replies ran at 147-364 tok/s per agent with all five working.
 
 **Limitations.** One run per sweep point, and synthetic prompts. Strata runs different weights. The quality check
-covers C3 only, since C1 and C2 are bit-identical, which a pinned hash test checks.
+covers Half-width keys only, since Butterfly and Twin trees are bit-identical, which a pinned hash test checks.
 
 ## Build and run
 
