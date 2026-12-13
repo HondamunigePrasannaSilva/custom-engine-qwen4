@@ -96,7 +96,7 @@ __device__ __forceinline__ void append_q8_row(float x, int d, long long pos, int
 // is taken before the norm's reduction.
 template <bool TAB>
 __device__ __forceinline__ void indexer_append_row(const float* raw, int pos, const float* gamma, float epsilon,
-                                                   float* tail, float* dead, float* pooled, int ps, int32_t* block_pos,
+                                                   float* tail, float* dead, uint16_t* pooled, int ps, int32_t* block_pos,
                                                    int max_cells, const RopeArgs& ra, float* values, float* partials, int rope_off) {
     const int d = threadIdx.x;
     if (pos < 0 || pos >= max_cells) return;
@@ -152,9 +152,9 @@ __device__ __forceinline__ void indexer_append_row(const float* raw, int pos, co
             const float a = values[pair], z = values[pair + ROT / 2];
             y = d < ROT / 2 ? a * c - z * sn : a * sn + z * c;
         }
-        pooled[std::size_t(b) * ps + d] = y;
+        pooled[std::size_t(b) * ps + d] = qsa_key_bits(y);
         if (pos == 0) dead[d] = y;
-        else pooled[std::size_t(b + 1) * ps + d] = dd;
+        else pooled[std::size_t(b + 1) * ps + d] = qsa_key_bits(dd);
         if (d == 0 && pos != 0) *block_pos = rope_pos;
     }
     __syncthreads();

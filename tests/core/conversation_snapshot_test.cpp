@@ -1,3 +1,5 @@
+#include "basalt/models/qwen4exp/kernels/qsa.hpp"
+#include <cstring>
 #include <algorithm>
 #include "basalt/core/conversation_store.hpp"
 #include "basalt/models/qwen4exp/decode/conversation_snapshot.hpp"
@@ -61,15 +63,15 @@ struct Fixture {
         const size_t per = fmt==kKvQ4 ? kv_q4_bytes_per_head((int)g.head_dim) : g.head_dim*((st.kv_int8 || st.kv_hybrid) ? 1:2);
         const size_t rows = st.max_cells*g.n_head_kv, slot_rows = st.n_slots*4*g.n_head_kv;
         sizes = {rows*per, rows*per, fmt==kKvInt8 ? rows*(g.head_dim/64)*2:0,
-                 fmt==kKvInt8 ? rows*(g.head_dim/64)*2:0, (size_t)st.idx_pooled_rows*g.idx_key_dim*4};
+                 fmt==kKvInt8 ? rows*(g.head_dim/64)*2:0, (size_t)st.idx_pooled_rows*g.idx_key_dim*2};
         if (fmt==3) {
             sizes = {rows*per, rows*kv_q4_bytes_per_head((int)g.head_dim), rows*(g.head_dim/64)*2, 0,
-                     (size_t)st.idx_pooled_rows*g.idx_key_dim*4};
+                     (size_t)st.idx_pooled_rows*g.idx_key_dim*2};
             alloc(st.k_q,sizes[0]); alloc(st.v_q4,sizes[1]); alloc(st.k_scale,sizes[2]);
             sources[0]=st.k_q; sources[1]=st.v_q4; sources[2]=st.k_scale;
         } else if (fmt==5) {
             sizes = {rows*kv_k8v5_key_bytes_per_head(g.head_dim), rows*kv_k8v5_value_bytes_per_head(g.head_dim), 0, 0,
-                     (size_t)st.idx_pooled_rows*g.idx_key_dim*4};
+                     (size_t)st.idx_pooled_rows*g.idx_key_dim*2};
             alloc(st.k_q80,sizes[0]); alloc(st.v_q51,sizes[1]);
             sources[0]=st.k_q80; sources[1]=st.v_q51;
         } else if (fmt==kKvQ4) {
@@ -110,7 +112,7 @@ struct Fixture {
     }
     void fill_after(uint8_t salt, int64_t first_dirty) {
         for (size_t i=0;i<sources.size();++i) {
-            const size_t offset = i == 4 ? size_t(first_dirty/4)*g.idx_key_dim*4
+            const size_t offset = i == 4 ? size_t(first_dirty/4)*g.idx_key_dim*2   // BF16 pooled rows
                                          : (sizes[i]/size_t(state.max_cells))*size_t((first_dirty/4)*4);
             if (sizes[i] > offset)
                 cuda_check(cudaMemset(static_cast<uint8_t*>(sources[i])+offset, salt, sizes[i]-offset));
@@ -308,8 +310,8 @@ void full_session(int fmt, int mode, int experts) {
                  {main.state.idx_dead,sizes.dead},{main.state.idx_block_pos,sizes.block_pos}})
             cuda_check(cudaMemset(p,salt,n));
         // A real indexer maintains its spare pooled row as a copy of idx_dead.
-        cuda_check(cudaMemcpy(main.state.idx_pooled+(ids.size()/4)*g.idx_key_dim,
-                              main.state.idx_dead,sizes.dead,cudaMemcpyDeviceToDevice));
+        check(basalt::kernels::qsa_pooled_row_from_dead(main.state.idx_pooled+(ids.size()/4)*g.idx_key_dim,
+                                                        main.state.idx_dead,(int64_t)(sizes.dead/4),nullptr),"spare row");
         cuda_check(cudaDeviceSynchronize());
     };
     fill(13);
@@ -421,8 +423,8 @@ void full_session(int fmt, int mode, int experts) {
         cuda_check(cudaMemset(ss.gdn_state,91,sizes.gdn));
         ids.resize(70);
         for (size_t i=65;i<ids.size();++i) ids[i]=int32_t(i+1);
-        cuda_check(cudaMemcpy(main.state.idx_pooled+(ids.size()/4)*g.idx_key_dim,
-                              main.state.idx_dead,sizes.dead,cudaMemcpyDeviceToDevice));
+        check(basalt::kernels::qsa_pooled_row_from_dead(main.state.idx_pooled+(ids.size()/4)*g.idx_key_dim,
+                                                        main.state.idx_dead,(int64_t)(sizes.dead/4),nullptr),"spare row");
         SavedConversation fresh,incremental;
         check(conversation_snapshot_save(fresh,view,ss,g,draft.state,err),"full capture reference after growth or rewind");
         size_t peak=0,reused=0;
@@ -483,9 +485,13 @@ void full_session(int fmt, int mode, int experts) {
     }
     check(conversation_snapshot_restore(a,ss,g,draft.state,err)==ConversationRestore::restored,"restore A after stage images");
     check(conversation_checkpoint_restore(a.checkpoints[0],ss,g,err),"restore early running checkpoint");
-    std::vector<uint8_t> spare(sizes.dead);
-    cuda_check(cudaMemcpy(spare.data(),main.state.idx_pooled,sizes.dead,cudaMemcpyDeviceToHost));
-    check(std::equal(spare.begin(),spare.end(),a.checkpoints[0].state_d.begin(),a.checkpoints[0].state_d.end()),"checkpoint rebuilds spare row over a later completed block");
+    std::vector<uint16_t> spare(sizes.dead/4), want(sizes.dead/4);   // the BF16 spare row: the dead keys, rounded
+    cuda_check(cudaMemcpy(spare.data(),main.state.idx_pooled,spare.size()*2,cudaMemcpyDeviceToHost));
+    for (size_t i=0;i<want.size();++i) {
+        uint32_t u; std::memcpy(&u,a.checkpoints[0].state_d.data()+i*4,4);
+        want[i]=(uint16_t)((u+0x7fffu+((u>>16)&1u))>>16);
+    }
+    check(spare==want,"checkpoint rebuilds spare row over a later completed block");
     check(ss.ple_prev[0]==2 && ss.ple_prev[1]==3,"checkpoint PLE token window");
 }
 

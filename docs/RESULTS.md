@@ -117,9 +117,57 @@ server's usage report. S1 and S2 run a warm-up round first, which is not reporte
 | E1 (setting) | `--kv-resident 262144`: KV past 262,144 cells per agent in pinned RAM, streamed | every expert stays on the card at 512K (expert hit 100% vs 74-80%); +55% at S5 |
 | **C1 (code)** | `block_scores_seg_kernel`: the QSA indexer's block scores reduce eight rows' 32 dot products in one transposed butterfly (31 shuffles instead of 160); scores bit for bit unchanged | 413 -> 293 us a layer at 5 x 510K x 15 rows; +11% at S5 vs Basalt with E1 |
 | **C2 (code)** | the same kernel runs two 8-row trees side by side above 8 rows (their shuffles overlap), one tree at 8 or fewer | 293 -> 274 us a layer; S5 214 / 191 vs Basalt's 180 / 163 (+19%) |
+| **C3 (code)** | the indexer's pooled keys stored in BF16 (FP32 before), and `block_scores_seg_kernel` gives each key block one lane that reads its 256-byte row once per run of a slot's rows | 272 -> 135 us a layer; 512K 145 -> 174 tok/s per agent (+20%); quality unchanged within noise (below) |
 
 C1 is checked by `qsa_seg_scores_bench`, which pins a hash of every score at 5 x 510K, and by Basalt's
 `qsa_seg_parity`. Plan and next changes: [PLAN.md](PLAN.md) Phase 5.
+
+## C3 before and after
+
+Same build flags and serving flags (`--kv nvfp4 --max-context 524288 --max-running 5 --ple-io ram --kv-resident
+262144`), GPU 0, runs alternating before / after (`results/suite/ours-{before,after}-idxbf16-*`). Before is commit
+737b167 (C2). Cells: tokens per agent counting the wait (aggregate / 5), then (median / slowest) per agent from its
+first token.
+
+| build | run | 32K | 128K | 256K | 512K |
+|---|---|---|---|---|---|
+| before | `ours-before-idxbf16-1797138242` | - | 230 (261 / 240) | 205 (234 / 221) | 145 (210 / 147) |
+| before | `ours-before-idxbf16-1797139714` | 253 (284 / 265) | 234 (252 / 236) | 207 (232 / 213) | 140 (199 / 184) |
+| before | `ours-before-idxbf16-1797140143` | 248 (278 / 265) | 237 (254 / 241) | 179 (222 / 215) | 148 (203 / 170) |
+| after | `ours-after-idxbf16-1797139931` | 263 (284 / 258) | 245 (277 / 263) | 208 (253 / 245) | 174 (206 / 189) |
+| after | `ours-after-idxbf16-1797140365` | 270 (284 / 263) | 240 (275 / 230) | 196 (258 / 219) | 175 (223 / 200) |
+
+The first before run has no 32K row (that scenario was added for the later runs).
+
+Kernel (`qsa_seg_scores_bench`, 200 iterations, the same session): 5 x 510K x 15 rows 272 -> 135 us, 5 rows 217 ->
+122 us, 5 x 262K 149 -> 54 us, 5 x 131K 71 -> 36 us, 5 x 32K 29 -> 21 us, 1K unchanged (16 us)
+([`results/kernels/qsa_seg_scores.txt`](../results/kernels/qsa_seg_scores.txt)). The scores are no longer bitwise C2's: the
+bench now checks sampled scores (and every row's last two blocks) against a double-precision reference on the same
+BF16 keys (0 off at 1e-4 relative) and pins the new hash.
+
+**Quality** (`tools/ab_kld.py`): fixed token streams cut from the repo's sources at commit 737b167 (so editing the
+tree cannot change the text), read to 32K / 64K / 128K / 256K / 508K and then 2,047 tokens teacher-forced through
+16-token verify windows; every row's top-64 log-probabilities from both builds are compared. A second run of the before
+build gave identical rows (`compare-before-repeat.json`: KLD 0, 100% same top token), so every difference is the
+change's.
+
+| context | next-token loss before | after | change (95% interval) | same top token | KLD mean |
+|---|---|---|---|---|---|
+| 32K | 0.5236 | 0.5261 | +0.0026 (+-0.0072) | 97.6% | 0.009 |
+| 64K | 0.5441 | 0.5454 | +0.0014 (+-0.0081) | 97.3% | 0.010 |
+| 128K | 0.2699 | 0.2686 | -0.0013 (+-0.0052) | 98.7% | 0.004 |
+| 256K | 0.7028 | 0.6912 | -0.0116 (+-0.0072) | 96.6% | 0.010 |
+| 508K | 0.4585 | 0.4585 | -0.0000 (+-0.0068) | 97.5% | 0.008 |
+
+The builds disagree on the top token about once in 40 positions without predicting the text worse: BF16 keeps FP32's
+exponent range and about three significant digits, so it only changes which of two nearly equal blocks makes the
+top-2048 cut. Not covered yet: a long-range retrieval test (a fact far back in a 512K context) and a direct count of
+how often the selected blocks differ. The KLD is a lower bound (top-64 rows). The rows are in `results/quality/`.
+
+Also fixed along the way (would have been bugs with BF16 keys): the restore of a saved conversation and an incremental
+conversation save both assumed 4-byte keys (`slots.cpp`, `conversation_snapshot.cpp`); the tests that cover them pass.
+Test suite: every QSA, commit and conversation test passes; `hc8_parity`, `prefill_hc_up_mix_test` fail on 737b167 as
+well, and `pdl_order` needs `cuobjdump`, which this toolkit does not ship.
 
 ## Raw results
 
@@ -130,6 +178,8 @@ C1 is checked by `qsa_seg_scores_bench`, which pins a hash of every score at 5 x
 | Basalt, `--kv-resident 262144` | `results/suite/basalt-8803663-kvres262k-*` |
 | ours, E1 + C1 | `results/suite/ours-e1-xortree-*` |
 | ours, E1 + C1 + C2 | `results/suite/ours-e1-c2-*` |
+| C3 before / after | `results/suite/ours-before-idxbf16-*`, `results/suite/ours-after-idxbf16-*` |
+| C3 quality rows (before / after) | `results/quality/{before,after}-bf16idx{,-512k}/`, comparisons `results/quality/compare-*.json` |
 | kernel micro-benchmark, every version | [`results/kernels/qsa_seg_scores.txt`](../results/kernels/qsa_seg_scores.txt) |
 | ours, earlier steps | `results/suite/ours-*` (as Basalt; E1 at 131K and 262K; with the profiler on) |
 

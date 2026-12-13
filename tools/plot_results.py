@@ -7,6 +7,7 @@ Ours is dark green; the engines it is compared with are gray, each bar named and
 Which result folder each bar reads is listed in RUNS below (the newest folder of each label is used).
 """
 import json
+import sys
 import re
 from pathlib import Path
 
@@ -113,10 +114,10 @@ def cold_plot():
 
 
 def kernel_plot():
-    """The QSA indexer block scores (C1, C2) at 5 agents x 510K, 15 rows: microseconds a layer."""
+    """The QSA indexer block scores (C1, C2, C3) at 5 agents x 510K, 15 rows: microseconds a layer."""
     text = (RES / "kernels" / "qsa_seg_scores.txt").read_text()
     names = {"basalt-8803663": ("Basalt 8803663", OTHER), "C1": ("ours, C1: one transposed butterfly", OURS),
-             "C2": ("ours, C2: two trees interleaved", OURS)}
+             "C2": ("ours, C2: two trees interleaved", OURS), "C3": ("ours, C3: BF16 keys, a lane per block", OURS)}
     rows = []
     for part in text.split("## ")[1:]:
         key = part.split()[0]
@@ -124,8 +125,8 @@ def kernel_plot():
         if key in names and m:
             rows.append((names[key][0], float(m.group(1)), names[key][1], ""))
     fig, ax = plt.subplots(figsize=(8.6, 2.3))
-    hbars(ax, rows, "us", 480, note="QSA indexer block scores, 5 agents x 510K, one layer (bit-identical output)")
-    ax.set_xlabel("microseconds per layer, 10 layers per decode step (lower is better)", fontsize=9, color=MUTED)
+    hbars(ax, rows, "us", 480, note="QSA indexer block scores, 5 agents x 510K, one layer")
+    ax.set_xlabel("us per layer, 10 layers a step (lower is better); C1, C2 bit-identical, C3 BF16 keys", fontsize=9, color=MUTED)
     fig.tight_layout()
     fig.savefig(OUT / "indexer_scores_kernel.png", dpi=160, facecolor="white")
     plt.close(fig)
@@ -213,11 +214,84 @@ def sweep_plot(fname, title, key, read, ylabel, target=None, logy=False):
     plt.close(fig)
 
 
+def before_after_plot(change, before, after, fname, title):
+    """One change, before vs after, same scenarios on GPU 0: tokens per agent (waiting included) at each context, the
+    mean of the runs as a bar and every run as a dot."""
+    ctxs = [32, 128, 256, 512]
+    runs = {}
+    for lab in (before, after):
+        dirs = sorted(d for d in (RES / "suite").glob(f"{lab}-*") if d.name[len(lab) + 1:].isdigit())
+        runs[lab] = [[json.loads((d / f"C{c}K.json").read_text())["aggregate_tok_s"] / 5
+                      for d in dirs if (d / f"C{c}K.json").exists() and (d / f"C{c}K.json").stat().st_size]
+                     for c in ctxs]
+    fig, ax = plt.subplots(figsize=(8.6, 3.4))
+    style(ax)
+    w = 0.38
+    for k, (lab, color, name) in enumerate([(before, "#9a9a9a", "before"), (after, OURS, "after")]):
+        for i, vals in enumerate(runs[lab]):
+            if not vals:
+                continue
+            x = i + (k - 0.5) * w
+            m = sum(vals) / len(vals)
+            ax.bar(x, m, w * 0.92, color=color, label=f"{name} ({max(len(v) for v in runs[lab])} runs)" if i == 0 else None)
+            ax.scatter([x] * len(vals), vals, s=12, color="black", zorder=3, alpha=0.7)
+            ax.text(x, m + 4, f"{m:.0f}", ha="center", va="bottom", fontsize=8, color=MUTED)
+    ax.set_xticks(range(len(ctxs)), [f"{c}K" for c in ctxs])
+    ax.set_ylabel("tok/s per agent, waiting included", fontsize=9, color=MUTED)
+    ax.set_title(title, fontsize=10, loc="left")
+    ax.legend(frameon=False, fontsize=8, loc="lower left")
+    fig.text(0.01, 0.01, change, fontsize=7.5, color=MUTED)
+    fig.tight_layout(rect=(0, 0.05, 1, 1))
+    fig.savefig(OUT / fname, dpi=160, facecolor="white")
+    plt.close(fig)
+
+
+def quality_plot(before, after, fname, title):
+    """A change's quality, before vs after on the same fixed token streams (tools/ab_kld.py): the change in mean
+    next-token loss at each context with its 95% interval (0 = no change), and how often the top token is the same."""
+    sys.path.insert(0, str(ROOT / "tools"))
+    from ab_kld import parse
+    pts = []
+    for b_dir, a_dir in ((before, after), (before + "-512k", after + "-512k")):
+        for f in sorted((RES / "quality" / b_dir).glob("ctx_*.txt"), key=lambda f: int(f.stem.split("_")[1])):
+            g = RES / "quality" / a_dir / f.name
+            if not g.exists():
+                continue
+            ra, rb = parse(f), parse(g)
+            ks = sorted(set(ra) & set(rb))
+            d = [-rb[k][1] + ra[k][1] for k in ks]
+            m = sum(d) / len(d)
+            ci = 1.96 * (sum((x - m) ** 2 for x in d) / (len(d) - 1)) ** 0.5 / len(d) ** 0.5
+            same = sum(max(ra[k][2], key=ra[k][2].get) == max(rb[k][2], key=rb[k][2].get) for k in ks) / len(ks)
+            pts.append((int(f.stem.split("_")[1]) // 1024, m, ci, same))
+    fig, ax = plt.subplots(figsize=(8.6, 3.0))
+    style(ax)
+    xs = range(len(pts))
+    ax.axhline(0, color=MUTED, lw=1)
+    ax.errorbar(xs, [p[1] for p in pts], yerr=[p[2] for p in pts], fmt="o", color=OURS, capsize=4, lw=1.5)
+    for x, (c, m, ci, same) in zip(xs, pts):
+        ax.text(x + 0.1, m - 0.0016, f"{same:.1%} same\ntop token", fontsize=8, color=MUTED, va="top")
+    ax.set_xticks(list(xs), [f"{p[0]}K" for p in pts])
+    ax.set_xlim(-0.4, len(pts) - 0.2)
+    ax.set_ylabel("change in next-token loss (nats)", fontsize=9, color=MUTED)
+    ax.set_title(title, fontsize=10, loc="left")
+    fig.text(0.01, 0.01, "after minus before, 2,047 scored tokens per context, 95% intervals; below 0 = after predicts better",
+             fontsize=7.5, color=MUTED)
+    fig.tight_layout(rect=(0, 0.06, 1, 1))
+    fig.savefig(OUT / fname, dpi=160, facecolor="white")
+    plt.close(fig)
+
+
 if __name__ == "__main__":
     OUT.mkdir(parents=True, exist_ok=True)
     decode_plot()
     cold_plot()
     kernel_plot()
+    before_after_plot("C3: BF16 pooled indexer keys + a lane per key block. 5 agents, GPU 0, same flags; dots are single runs.",
+                      "ours-before-idxbf16", "ours-after-idxbf16", "c3_before_after.png",
+                      "C3 before vs after: tokens per agent, 5 agents on one RTX 5090")
+    quality_plot("before-bf16idx", "after-bf16idx", "c3_quality.png",
+                 "C3 quality: BF16 indexer keys vs FP32, same text, one RTX 5090")
     # all five agents' tokens / wall time / 5: an engine that serves agents in turns gets no credit for the waiting
     sweep_plot("sweep_decode.png", "Tokens per agent vs context, 5 agents sharing one RTX 5090",
                "per_agent_incl_wait", False, "tok/s per agent, waiting included (higher is better)", target=TARGET)

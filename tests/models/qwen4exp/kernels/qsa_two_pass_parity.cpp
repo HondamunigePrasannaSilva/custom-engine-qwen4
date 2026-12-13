@@ -113,6 +113,12 @@ Chunk make_chunk(const Case& c, int64_t stride) {
                 }
             }
         }
+    for (float& x : ch.pooled) {   // the engine stores the pooled keys in BF16: the chunk holds the stored values
+        uint32_t u;
+        std::memcpy(&u, &x, 4);
+        u = ((u + 0x7fffu + ((u >> 16) & 1u)) >> 16) << 16;
+        std::memcpy(&x, &u, 4);
+    }
     ch.steps.resize((size_t) (ch.nq * k::kStepCount));
     for (int64_t i = 0; i < ch.nq; ++i) {
         int32_t* st = ch.steps.data() + i * k::kStepCount;
@@ -126,7 +132,8 @@ Chunk make_chunk(const Case& c, int64_t stride) {
 }
 
 struct Dev {
-    float *pooled = nullptr, *dead = nullptr, *q = nullptr, *ref = nullptr, *two = nullptr;
+    uint16_t* pooled = nullptr;
+    float *dead = nullptr, *q = nullptr, *ref = nullptr, *two = nullptr;
     int32_t *steps = nullptr, *ref_ids = nullptr, *two_ids = nullptr;
     void* scratch = nullptr;
     uint64_t sbytes = 0;
@@ -138,11 +145,15 @@ Dev upload(const Chunk& ch, int64_t nq_cap, int64_t cap) {
     d.sbytes = k::qsa_two_pass_scratch_bytes(nq_cap, ch.max_blocks);
     d.n_sc = (size_t) (ch.nq * ch.max_blocks);
     d.n_id = (size_t) (ch.nq * cap);
-    ck(cudaMalloc(&d.pooled, ch.pooled.size() * 4)); ck(cudaMalloc(&d.dead, ch.dead.size() * 4));
+    ck(cudaMalloc(&d.pooled, ch.pooled.size() * 2)); ck(cudaMalloc(&d.dead, ch.dead.size() * 4));
     ck(cudaMalloc(&d.q, ch.q.size() * 4)); ck(cudaMalloc(&d.steps, ch.steps.size() * 4));
     ck(cudaMalloc(&d.ref, d.n_sc * 4)); ck(cudaMalloc(&d.two, d.n_sc * 4));
     ck(cudaMalloc(&d.ref_ids, d.n_id * 4)); ck(cudaMalloc(&d.two_ids, d.n_id * 4)); ck(cudaMalloc(&d.scratch, d.sbytes));
-    ck(cudaMemcpy(d.pooled, ch.pooled.data(), ch.pooled.size() * 4, cudaMemcpyHostToDevice));
+    {
+        std::vector<uint16_t> bits(ch.pooled.size());   // exact: the values are BF16 already
+        for (size_t i = 0; i < bits.size(); ++i) { uint32_t u; std::memcpy(&u, &ch.pooled[i], 4); bits[i] = (uint16_t) (u >> 16); }
+        ck(cudaMemcpy(d.pooled, bits.data(), bits.size() * 2, cudaMemcpyHostToDevice));
+    }
     ck(cudaMemcpy(d.dead, ch.dead.data(), ch.dead.size() * 4, cudaMemcpyHostToDevice));
     ck(cudaMemcpy(d.q, ch.q.data(), ch.q.size() * 4, cudaMemcpyHostToDevice));
     ck(cudaMemcpy(d.steps, ch.steps.data(), ch.steps.size() * 4, cudaMemcpyHostToDevice));

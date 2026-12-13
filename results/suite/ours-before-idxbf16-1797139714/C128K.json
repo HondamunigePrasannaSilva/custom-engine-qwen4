@@ -1,0 +1,17 @@
+{
+  "label": "ours-before-idxbf16-C128K",
+  "concurrency": 5,
+  "prompt_tokens_approx": 154202,
+  "max_tokens": 2048,
+  "wall_s": 7.54,
+  "ok": 5,
+  "failed": 0,
+  "total_out_tokens": 8809,
+  "aggregate_tok_s": 1168.1,
+  "per_stream_tok_s_median": 252.5,
+  "per_stream_tok_s_min": 236.5,
+  "per_stream_tok_s_max": 302.1,
+  "prompt_tokens_median": 131293,
+  "ttft_s_median": 0.15,
+  "ttft_s_max": 0.2
+}

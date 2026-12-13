@@ -45,10 +45,11 @@ struct QsaCommitLayer {
     const float* raw = nullptr;
     const float* tail_snap = nullptr;
     const float* gamma = nullptr;
-    float *tail = nullptr, *dead = nullptr, *pooled = nullptr;
+    float *tail = nullptr, *dead = nullptr;
+    uint16_t* pooled = nullptr;   ///< BF16 bits
     int32_t* block_pos = nullptr;
     int max_cells = 0;
-    int pooled_stride = 0;   ///< floats from a pooled row to the next
+    int pooled_stride = 0;   ///< elements from a pooled row to the next
 };
 struct QsaCommitLayers {
     QsaCommitLayer layer[kQsaCommitMaxLayers];

@@ -1,0 +1,14 @@
+{
+  "label": "ours-after-idxbf16-C128K-read",
+  "concurrency": 5,
+  "prompt_tokens_approx": 154202,
+  "max_tokens": 1,
+  "wall_s": 19.1,
+  "ok": 5,
+  "failed": 0,
+  "total_out_tokens": 5,
+  "aggregate_tok_s": 0.3,
+  "prompt_tokens_median": 131170,
+  "ttft_s_median": 11.62,
+  "ttft_s_max": 18.95
+}

@@ -44,11 +44,12 @@ struct QsaSegSlot {
     int32_t* page_table = nullptr;
     KvHostPools host;                                 ///< the host copy; all null when resident
     KvStreamMap map;                                  ///< a streamed slot's residency map; null `ctl` when resident
-    float *tail = nullptr, *dead = nullptr, *pooled = nullptr;
+    float *tail = nullptr, *dead = nullptr;
+    uint16_t* pooled = nullptr;                       ///< BF16 bits
     float* tail_snap = nullptr;                       ///< ((idx_block - 1) * idx_dim) floats: the tail before the window
     int32_t* block_pos = nullptr;
     int32_t max_cells = 0;
-    int32_t pooled_stride = 0;                        ///< floats from a pooled row to the next
+    int32_t pooled_stride = 0;                        ///< elements from a pooled row to the next
     uint8_t *k_q4 = nullptr, *v_q4 = nullptr;   ///< NVFP4/Q4_0 pools; the host 4-bit copies travel in `host`
     bool kv_fp4 = false;                        ///< the pools hold NVFP4 (E2M1 + E4M3/16), not Q4_0
 

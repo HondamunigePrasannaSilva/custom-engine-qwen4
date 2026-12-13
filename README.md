@@ -34,15 +34,30 @@ context of 32K to 512K tokens, 2048 tokens out. **Ours in dark green**; the targ
 Reading five fresh prompts: ours and Basalt are the same code path (91 s for five 510K prompts); vLLM 1.2-2x
 slower where it fits; Strata 13-31x slower.
 
+### Latest change, C3: indexer keys in BF16 (before and after)
+
+The sweep plots above are from before C3. C3 stores the sparse-attention indexer's pooled keys in BF16 instead of
+FP32 (half the bytes its block scores read at long context, ~1.6 GB less VRAM at 5 x 512K) and gives each key block
+its own GPU lane. Same scenarios, same flags, GPU 0, alternating before / after runs:
+
+![C3 before vs after](docs/img/c3_before_after.png)
+
+- **512K: 145 -> 174 tok/s per agent (+20%)**, slowest agent 147-184 -> 189-200; 32K +7%, 128K +4%, 256K within
+  run-to-run noise. The kernel alone: 272 -> 135 us a layer at 5 x 510K.
+- **Quality:** the same fixed text (32K-508K contexts, 2,047 scored tokens each) through both builds. Next-token loss
+  is unchanged within noise at every length; the top token is the same 96.6-98.7% of the time (KLD 0.004-0.010).
+
+![C3 quality](docs/img/c3_quality.png)
+
 ### At 1K and 468K
 
 ![Decode speed per agent, 5 agents at once](docs/img/decode_per_agent.png)
 
 ![QSA indexer block scores kernel](docs/img/indexer_scores_kernel.png)
 
-Our kernel changes so far (C1, C2): the sparse-attention indexer's block scores, the largest context-dependent cost
-of a decode step at 512K, rewritten to reduce many dot products in one transposed butterfly. Output is bit for bit
-Basalt's (a pinned hash test checks it).
+Our kernel changes so far: the sparse-attention indexer's block scores, the largest context-dependent cost of a
+decode step at 512K. C1 and C2 reduce many dot products in one transposed butterfly, bit for bit Basalt's output (a
+pinned hash test checks it); C3 stores the keys in BF16 and checks the scores against a double-precision reference.
 
 Numbers, setup, caveats and how to reproduce: **[docs/RESULTS.md](docs/RESULTS.md)**; raw data in
 [results/](results/); the plots are generated from it by `tools/plot_results.py`. Plan: [docs/PLAN.md](docs/PLAN.md).

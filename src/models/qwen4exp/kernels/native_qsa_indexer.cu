@@ -23,6 +23,7 @@
 #include "basalt/models/qwen4exp/kernels/mrope.hpp"
 #include <cuda_runtime.h>
 #include <cuda_fp16.h>
+#include "qsa_key_bf16.cuh"
 #include <cmath>
 #include <cstddef>
 #include <cstdint>

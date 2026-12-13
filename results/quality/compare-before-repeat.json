@@ -1,0 +1,37 @@
+{
+ "32768": {
+  "rows": 2047,
+  "kld_mean": 0.0,
+  "kld_max": 0.0,
+  "same_top1": 1.0,
+  "mean_abs_dlogp_next": 0.0
+ },
+ "65536": {
+  "rows": 2047,
+  "kld_mean": 0.0,
+  "kld_max": 0.0,
+  "same_top1": 1.0,
+  "mean_abs_dlogp_next": 0.0
+ },
+ "131072": {
+  "rows": 2047,
+  "kld_mean": 0.0,
+  "kld_max": 0.0,
+  "same_top1": 1.0,
+  "mean_abs_dlogp_next": 0.0
+ },
+ "262144": {
+  "rows": 2047,
+  "kld_mean": 0.0,
+  "kld_max": 0.0,
+  "same_top1": 1.0,
+  "mean_abs_dlogp_next": 0.0
+ },
+ "all": {
+  "rows": 8188,
+  "kld_mean": 0.0,
+  "kld_max": 0.0,
+  "same_top1": 1.0,
+  "mean_abs_dlogp_next": 0.0
+ }
+}

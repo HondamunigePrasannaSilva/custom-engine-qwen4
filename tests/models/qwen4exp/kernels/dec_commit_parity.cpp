@@ -126,7 +126,7 @@ Qsa make_qsa(std::mt19937& rng, int nl, const int32_t* pos) {
         L.gamma = dev_rand<float>(rng, ID, 1.0f);
         L.tail = dev_rand<float>(rng, TS, 1.0f);
         L.dead = dev_rand<float>(rng, ID, 1.0f);
-        L.pooled = dev_rand<float>(rng, q.pooled_n, 1.0f);
+        L.pooled = (uint16_t*) dev_rand<float>(rng, (q.pooled_n + 1) / 2, 1.0f);   // BF16 keys: any starting bits
         L.pooled_stride = (int) ID;
         CK(cudaMalloc(&L.block_pos, 4)); CK(cudaMemset(L.block_pos, 0, 4));
         L.max_cells = CELLS;
@@ -149,7 +149,7 @@ std::vector<uint8_t> qsa_snapshot(const Qsa& q) {
     std::vector<uint8_t> all;
     for (int l = 0; l < q.a.n_layers; ++l) {
         const QsaCommitLayer& L = q.a.layer[l];
-        for (const auto& v : {host(L.tail, TS * 4), host(L.dead, ID * 4), host(L.pooled, q.pooled_n * 4),
+        for (const auto& v : {host(L.tail, TS * 4), host(L.dead, ID * 4), host(L.pooled, q.pooled_n * 2),
                               host(L.block_pos, 4)})
             all.insert(all.end(), v.begin(), v.end());
     }
@@ -161,7 +161,7 @@ void qsa_restore(const Qsa& q, const std::vector<uint8_t>& snap) {
         const QsaCommitLayer& L = q.a.layer[l];
         CK(cudaMemcpy(L.tail, snap.data() + o, TS * 4, cudaMemcpyHostToDevice)); o += TS * 4;
         CK(cudaMemcpy(L.dead, snap.data() + o, ID * 4, cudaMemcpyHostToDevice)); o += ID * 4;
-        CK(cudaMemcpy(L.pooled, snap.data() + o, q.pooled_n * 4, cudaMemcpyHostToDevice)); o += q.pooled_n * 4;
+        CK(cudaMemcpy(L.pooled, snap.data() + o, q.pooled_n * 2, cudaMemcpyHostToDevice)); o += q.pooled_n * 2;
         CK(cudaMemcpy(L.block_pos, snap.data() + o, 4, cudaMemcpyHostToDevice)); o += 4;
     }
 }
@@ -482,7 +482,7 @@ void rig_snapshot(Rig& r) {
         const QsaCommitLayer& L = r.q.a.layer[l];
         CK(cudaMemcpyAsync(r.q_out + o, L.tail, TS * 4, cudaMemcpyDeviceToDevice, r.sf)); o += TS * 4;
         CK(cudaMemcpyAsync(r.q_out + o, L.dead, ID * 4, cudaMemcpyDeviceToDevice, r.sf)); o += ID * 4;
-        CK(cudaMemcpyAsync(r.q_out + o, L.pooled, r.q.pooled_n * 4, cudaMemcpyDeviceToDevice, r.sf)); o += r.q.pooled_n * 4;
+        CK(cudaMemcpyAsync(r.q_out + o, L.pooled, r.q.pooled_n * 2, cudaMemcpyDeviceToDevice, r.sf)); o += r.q.pooled_n * 2;
         CK(cudaMemcpyAsync(r.q_out + o, L.block_pos, 4, cudaMemcpyDeviceToDevice, r.sf)); o += 4;
     }
 }
@@ -507,7 +507,7 @@ void rig_init(Rig& r, std::mt19937& rng) {
     CK(cudaMalloc(&r.ple_hist, HS * 4));
     CK(cudaMalloc(&r.ple_snap_out, HS * 4));
     CK(cudaMalloc(&r.state_out, r.g.nl * GDN_FLOATS * 4));
-    r.q_bytes = (size_t) r.q.a.n_layers * ((TS + ID + r.q.pooled_n + 1) * 4);
+    r.q_bytes = (size_t) r.q.a.n_layers * ((TS + ID + 1) * 4 + r.q.pooled_n * 2);
     CK(cudaMalloc(&r.q_out, r.q_bytes));
     r.q0 = qsa_snapshot(r.q);
     // every kernel loaded before one waits on another that has not launched yet

@@ -249,7 +249,7 @@ struct QsaState {
 
     float* idx_tail = nullptr;       ///< (idx_block - 1, idx_dim): the raw tail of the block being filled
     float* idx_dead = nullptr;       ///< (idx_dim,): the spare slot's key, CONSTANT for the sequence
-    float* idx_pooled = nullptr;     ///< (max_cells/idx_block + 2) rows of idx_dim, `idx_pooled_stride` floats apart
+    uint16_t* idx_pooled = nullptr;  ///< BF16 bits: (max_cells/idx_block + 2) rows of idx_dim, `idx_pooled_stride` apart
     int64_t idx_pooled_stride = 0;   ///< idx_dim: the state's own rows; layers x idx_dim: a session's layers interleaved
     int32_t* idx_block_pos = nullptr;
 

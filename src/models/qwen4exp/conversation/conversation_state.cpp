@@ -1,4 +1,5 @@
 #include "basalt/core/device_copy.hpp"
+#include "basalt/models/qwen4exp/kernels/qsa.hpp"
 #include "basalt/models/qwen4exp/decode/conversation_snapshot.hpp"
 #include "conversation_checked.hpp"
 
@@ -65,7 +66,7 @@ bool checkpoint_targets(const SessionState& ss, const ModelGeometry& g, size_t t
         if (!st.idx_tail || !st.idx_dead || !st.idx_block_pos || !st.idx_pooled ||
             st.max_cells < 0 || tokens > (uint64_t) st.max_cells ||
             (tokens && tokens / (uint64_t) block >= (uint64_t) std::max<int64_t>(0, st.idx_pooled_rows)) ||
-            !product(pooled_bytes, {tokens / (uint64_t) block + 1, (uint64_t) g.idx_key_dim, sizeof(float)}))
+            !product(pooled_bytes, {tokens / (uint64_t) block + 1, (uint64_t) g.idx_key_dim, sizeof(uint16_t)}))
             return fail(error, "invalid indexer running-state target");
     }
     return true;
@@ -267,9 +268,9 @@ bool conversation_checkpoint_restore(const ConversationCheckpoint& c, SessionSta
         for (size_t j = 0; j < owned_qsa(ss); ++j) {
             const auto& st = owned(ss, j);
             if (!z.dead) continue;
-            if (const auto status = cudaMemcpyAsync(st.idx_pooled + row * st.idx_pooled_stride, st.idx_dead, z.dead,
-                                                    cudaMemcpyDeviceToDevice, nullptr); status != cudaSuccess) {
-                error = std::string("conversation snapshot running-state copy: ") + cudaGetErrorString(status);
+            if (!basalt::kernels::qsa_pooled_row_from_dead(st.idx_pooled + row * st.idx_pooled_stride, st.idx_dead,
+                                                           (int64_t) (z.dead / sizeof(float)), nullptr)) {
+                error = "conversation snapshot running-state copy: the spare pooled row";
                 return false;
             }
         }

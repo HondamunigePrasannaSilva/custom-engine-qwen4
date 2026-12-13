@@ -198,3 +198,19 @@ PDL overlap; `WRAP="nsys launch ..." scripts/suite_engine.sh`):
 
 Next candidates, by size: the drafter's 1.2 ms (fewer launches, or overlapping it with the GDN commit and the next
 window's input staging); the indexer at 512K (2.8 ms, 0.6 TB/s short of bandwidth); the dense projections at 17 rows.
+
+### C3: BF16 pooled indexer keys (2026-12-13, kept)
+
+The indexer's pooled keys move from FP32 to BF16 everywhere they are written, stored, copied and read, and
+`block_scores_seg_kernel` gives each key block one lane (a run of up to four rows of a slot shares one read of the
+256-byte row, loaded into registers in one go; work items are (run, block) pairs so short contexts fill the card).
+Kernel 272 -> 135 us a layer at 5 x 510K; serving 512K 145 -> 174 tok/s per agent; next-token loss unchanged within
+noise at 32K-508K. Details and every run: [RESULTS.md](RESULTS.md#c3-before-and-after).
+
+Lessons: a key-row layout without whole-row register loads thrashed L1 (232 us, slower than C2's tree); 64-bit
+division in the item loop was not the cost. An A/B whose text comes from the working tree changes under you: the
+corpus is now pinned to a commit.
+
+Next quality checks for this change, if wanted: a long-range retrieval test at 128K-512K before / after, and the
+share of selected blocks that differ between FP32 and BF16 scores on real keys. Next speed candidates are unchanged:
+the drafter's ~1.2 ms a round, then the dense projections.

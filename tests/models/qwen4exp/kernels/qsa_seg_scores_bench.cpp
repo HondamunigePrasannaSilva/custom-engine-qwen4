@@ -1,14 +1,16 @@
 // The decode window's indexer block scores at long context, the case 5 agents x 512K spend most of a QSA layer on:
-// NSLOT slots of N_KV cells each (pooled keys n_kv / 4 blocks of 128 floats), ROWS_PER rows a slot. Checks
-// times qsa_block_scores_seg and prints an FNV-1a hash of every live score it writes: a change to the kernel's launch or
-// schedule must leave the hash unchanged (the scores bitwise), on the same inputs (fixed seed).
+// NSLOT slots of N_KV cells each (pooled keys n_kv / 4 blocks of 128 BF16 values), ROWS_PER rows a slot. Times
+// qsa_block_scores_seg, checks sampled scores (and every row's last two blocks) against a double-precision reference on the
+// same BF16 keys, and prints an FNV-1a hash of every live score: a change to the kernel's launch or schedule that keeps
+// its arithmetic must leave the hash unchanged (the scores bitwise), on the same inputs (fixed seed).
 //   qsa_seg_scores_bench [n_kv=510000] [slots=5] [rows_per=3] [iters=50] [expected_hash]
-// Exit 1 when expected_hash is given and differs; the time is printed, not judged.
+// Exit 1 when a checked score is off the reference, or expected_hash is given and differs; the time is printed, not judged.
 #include "basalt/models/qwen4exp/kernels/qsa.hpp"
 #include "basalt/models/qwen4exp/kernels/qsa_seg.hpp"
 #include <cuda_runtime.h>
 #include <cstdio>
 #include <cstdlib>
+#include <cmath>
 #include <cstring>
 #include <random>
 #include <vector>
@@ -42,12 +44,20 @@ int main(int argc, char** argv) {
     auto rnd = [&](size_t n) { std::vector<float> h(n); for (auto& x : h) x = nd(rng); return h; };
 
     std::vector<k::QsaSegSlot> slots(nslot);
-    std::vector<float*> pooled(nslot), dead(nslot);
+    std::vector<uint16_t*> pooled(nslot);
+    std::vector<float*> dead(nslot);
+    std::vector<std::vector<uint16_t>> h_pooled(nslot);
+    std::vector<std::vector<float>> h_dead(nslot);
+    auto bf16 = [](float x) { uint32_t u; std::memcpy(&u, &x, 4); return (uint16_t) ((u + 0x7fffu + ((u >> 16) & 1u)) >> 16); };
     for (int i = 0; i < nslot; ++i) {
-        pooled[i] = dalloc<float>((size_t) max_blocks * ID);
+        pooled[i] = dalloc<uint16_t>((size_t) max_blocks * ID);
         dead[i] = dalloc<float>((size_t) ID);
-        up(pooled[i], rnd((size_t) max_blocks * ID));
-        up(dead[i], rnd((size_t) ID));
+        const std::vector<float> f = rnd((size_t) max_blocks * ID);
+        h_pooled[i].resize(f.size());
+        for (size_t j = 0; j < f.size(); ++j) h_pooled[i][j] = bf16(f[j]);
+        h_dead[i] = rnd((size_t) ID);
+        up(pooled[i], h_pooled[i]);
+        up(dead[i], h_dead[i]);
         slots[i].pooled = pooled[i];
         slots[i].dead = dead[i];
         slots[i].pooled_stride = (int32_t) ID;
@@ -73,7 +83,8 @@ int main(int argc, char** argv) {
     int32_t* d_steps = dalloc<int32_t>(steps.size());
     float* q_idx = dalloc<float>((size_t) nq * IQ * ID);
     float* s_seg = dalloc<float>((size_t) nq * max_blocks);
-    up(d_slots, slots); up(d_rows, rows); up(d_segs, segs); up(d_steps, steps); up(q_idx, rnd((size_t) nq * IQ * ID));
+    const std::vector<float> h_q = rnd((size_t) nq * IQ * ID);
+    up(d_slots, slots); up(d_rows, rows); up(d_segs, segs); up(d_steps, steps); up(q_idx, h_q);
     k::QsaSegTable t;
     t.slots = d_slots; t.rows = d_rows; t.segs = d_segs; t.n_rows = nq; t.n_seg = nslot;
     cudaStream_t cs;
@@ -92,6 +103,33 @@ int main(int argc, char** argv) {
                 std::memcpy(&u, &h[(size_t) q * max_blocks + bl], 4);
                 for (int by = 0; by < 4; ++by) { hash ^= (u >> (8 * by)) & 0xffu; hash *= 1099511628211ull; }
             }
+        // the reference: relu per head of the dot in double, summed; the dead row at n_bid (+1e9 for a partial block)
+        int bad = 0, checked = 0;
+        for (int q = 0; q < nq; ++q) {
+            const int i = q / rows_per;
+            const int32_t* st = &steps[(size_t) q * k::kStepCount];
+            const int64_t n_bid = st[k::kStepNBid];
+            for (int64_t bl = 0; bl <= n_bid; bl += (bl + 2 >= n_bid ? 1 : 997)) {
+                double ref = 0;
+                for (int64_t hd = 0; hd < IQ; ++hd) {
+                    double dot = 0;
+                    for (int64_t d = 0; d < ID; ++d) {
+                        float key;
+                        if (bl == n_bid) key = h_dead[i][(size_t) d];
+                        else { const uint32_t u = (uint32_t) h_pooled[i][(size_t) (bl * ID + d)] << 16; std::memcpy(&key, &u, 4); }
+                        dot += (double) key * h_q[(size_t) ((q * IQ + hd) * ID + d)];
+                    }
+                    ref += dot > 0 ? dot : 0;
+                }
+                if (bl == n_bid && st[k::kStepNKv] % R != 0) ref += 1e9;
+                const double got = h[(size_t) q * max_blocks + bl], tol = 1e-4 * (std::abs(ref) + 1.0);
+                ++checked;
+                if (std::abs(got - ref) > tol && ++bad <= 5)
+                    std::printf("row %d block %lld: %.6f, reference %.6f\n", q, (long long) bl, got, ref);
+            }
+        }
+        std::printf("reference check: %d of %d scores off\n", bad, checked);
+        if (bad) return 1;
     }
     cudaEvent_t e0, e1;
     cudaEventCreate(&e0);
@@ -103,7 +141,7 @@ int main(int argc, char** argv) {
     float ms = 0;
     cudaEventElapsedTime(&ms, e0, e1);
     const double us = 1e3 * ms / iters;
-    const double bytes = (double) nslot * (n_kv0 / R) * ID * 4;   // every slot's pooled keys read once
+    const double bytes = (double) nslot * (n_kv0 / R) * ID * 2;   // every slot's pooled keys read once
     std::printf("qsa_block_scores_seg: %d slots x %lld cells, %d rows: %.1f us a call, %.0f GB/s of pooled keys; "
                 "%zu live scores, hash %016llx\n",
                 nslot, (long long) n_kv0, nq, us, bytes / us / 1e3, live, (unsigned long long) hash);

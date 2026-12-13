@@ -1,0 +1,30 @@
+{
+ "cmd": [
+  "--serve",
+  "--model",
+  "/home/prasanna/engines/models/Qwen4-35B-A3B-Basalt/Qwen4-35B-A3B-NVFP4.basalt",
+  "--gpu",
+  "0",
+  "--max-context",
+  "264256",
+  "--prompt-cache",
+  "0",
+  "--ppl-out",
+  "results/quality/before-bf16idx-repeat/rows.txt",
+  "--kv",
+  "nvfp4",
+  "--kv-resident",
+  "262144",
+  "--ple-io",
+  "ram"
+ ],
+ "corpus_rev": "737b167",
+ "contexts": [
+  32768,
+  65536,
+  131072,
+  262144
+ ],
+ "scored": 2048,
+ "top": 64
+}

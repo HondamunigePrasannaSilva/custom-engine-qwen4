@@ -319,8 +319,8 @@ bool Engine::slot_running_restored(int b, int64_t pos, const uint8_t* head, std:
         const basalt::core::OnDevice on(k == 0 ? 0 : stages[k - 1]->dev);
         for (int64_t j = 0; z.dead > 0 && j < t.qsa_alloc; ++j) {
             const basalt::core::QsaState& st = t.qsa_states[t.qsa_ord0 + j];
-            if (cudaMemcpyAsync(st.idx_pooled + row * (size_t) st.idx_pooled_stride, st.idx_dead, z.dead, cudaMemcpyDeviceToDevice,
-                                k == 0 ? nullptr : stages[k - 1]->stream) != cudaSuccess) {
+            if (!basalt::kernels::qsa_pooled_row_from_dead(st.idx_pooled + row * (size_t) st.idx_pooled_stride, st.idx_dead,
+                                                           (int64_t) (z.dead / sizeof(float)), k == 0 ? nullptr : stages[k - 1]->stream)) {
                 e = std::string("running state: ") + cudaGetErrorString(cudaGetLastError());
                 return false;
             }

@@ -58,7 +58,8 @@ struct State {
     int8_t *kq, *vq, *hkq, *hvq;
     uint8_t *k4, *v4, *hk4, *hv4;
     uint16_t *ks, *vs, *hks, *hvs;
-    float *tail, *dead, *pooled, *snap;
+    float *tail, *dead, *snap;
+    uint16_t* pooled;   // BF16 keys
     int32_t* bpos;
 };
 }  // namespace
@@ -98,7 +99,7 @@ int main(int argc, char** argv) {
             x.ks = dalloc<uint16_t>(rows * HD / 64); x.vs = dalloc<uint16_t>(rows * HD / 64);
             x.hks = dalloc<uint16_t>(rows * HD / 64); x.hvs = dalloc<uint16_t>(rows * HD / 64);
         }
-        x.tail = dalloc<float>(TS); x.dead = dalloc<float>(ID); x.pooled = dalloc<float>((size_t) (max_cells / 4 + 2) * ID);
+        x.tail = dalloc<float>(TS); x.dead = dalloc<float>(ID); x.pooled = dalloc<uint16_t>((size_t) (max_cells / 4 + 2) * ID);
         x.snap = dalloc<float>(TS); x.bpos = dalloc<int32_t>(1);
     }
     float *kcur0 = dalloc<float>((size_t) MT * NKV * HD), *kcur[2] = {dalloc<float>((size_t) MT * NKV * HD), dalloc<float>((size_t) MT * NKV * HD)};
@@ -288,9 +289,9 @@ int main(int argc, char** argv) {
             if (bads) std::printf("  %ld stored scale(s) are not finite\n", bads);
             bad += (size_t) bads;   // identical non-finite scales pass the bitwise comparisons above
         }
-        auto af = down(st[0].pooled, (size_t) (max_cells / 4 + 2) * ID), bf = down(st[1].pooled, (size_t) (max_cells / 4 + 2) * ID);
-        cmp("pooled", ndiff(af.data(), bf.data(), af.size()));
-        af = down(st[0].tail, TS); bf = down(st[1].tail, TS);
+        const auto ap = down(st[0].pooled, (size_t) (max_cells / 4 + 2) * ID), bp = down(st[1].pooled, (size_t) (max_cells / 4 + 2) * ID);
+        cmp("pooled", ndiff(ap.data(), bp.data(), ap.size()));
+        auto af = down(st[0].tail, TS), bf = down(st[1].tail, TS);
         cmp("tail", ndiff(af.data(), bf.data(), af.size()));
         af = down(st[0].snap, TS); bf = down(st[1].snap, TS);
         cmp("tail snapshot", ndiff(af.data(), bf.data(), af.size()));

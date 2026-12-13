@@ -1,5 +1,5 @@
 // tests/models/qwen4exp/kernels/qsa_seg_parity.cpp - the segment variants of the QSA decode chain (qsa_seg.hpp) against the
-// single-sequence kernels run per slot, bitwise: K/V post + indexer appends, query post, block scores, top-k, chunk
+// single-sequence kernels run per slot, bitwise (the block scores within 1e-4): K/V post + indexer appends, query post, block scores, top-k, chunk
 // attention + merge (+ gate and q8_1 rows), and the commit (tail restore + appends), for S in {1,2,5,8} segments of
 // mixed row counts at different positions (slots with rotary offsets), segment order shuffled against slot order;
 // INT8, FP16 and NVFP4 pools; then the NVFP4 store check (a batch window's rows land in their own slot's 4-bit pools,
@@ -19,6 +19,7 @@
 #include <cuda_runtime.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -53,6 +54,18 @@ template <typename T> size_t bad(const T* a, const T* b, size_t n) {
     for (size_t i = 0; i < n; ++i) c += std::memcmp(&x[i], &y[i], sizeof(T)) != 0;
     return c;
 }
+// floats further apart than 1e-4 (1e-4 relative above 1): the segment scores sum a row's dims in another order than the
+// solo kernel, and a score of four relu'd 128-term dots whose terms are ~10 keeps ~1e-5 of fp32 cancellation
+size_t far(const float* a, const float* b, size_t n) {
+    const auto x = down(a, n), y = down(b, n);
+    size_t c = 0;
+    for (size_t i = 0; i < n; ++i) {
+        const bool off = std::fabs((double) x[i] - y[i]) > 1e-4 * std::max(1.0, std::fabs((double) y[i]));
+        if (off && c < 3) std::printf("    score %zu: %.9g vs %.9g\n", i, x[i], y[i]);
+        c += off;
+    }
+    return c;
+}
 uint16_t f16(float x) { __half h = __float2half(x); uint16_t b; std::memcpy(&b, &h, 2); return b; }
 
 constexpr int NSLOT = 8, NL = 2, MAXROWS = k::kQsaSegMaxRows, MAX_CELLS = 6144;
@@ -69,7 +82,8 @@ struct Slot {
     uint16_t *ks, *vs, *hks, *hvs, *kp, *vp;
     uint8_t *k4, *v4, *hk4, *hv4;   // packed Q4_0/NVFP4 pools and their host copies, 144 B per cell and head
     int32_t* table;
-    float *tail, *dead, *pooled, *snap;
+    float *tail, *dead, *snap;
+    uint16_t* pooled;   // BF16 keys
     int32_t* bpos;
 };
 Slot make_slot(std::mt19937& rng) {
@@ -96,7 +110,7 @@ Slot make_slot(std::mt19937& rng) {
         up(x.k4, bytes); up(x.v4, bytes); up(x.hk4, bytes); up(x.hv4, bytes);
     }
     x.table = dalloc<int32_t>(PAGES);
-    x.tail = dalloc<float>(TS); x.dead = dalloc<float>(ID); x.pooled = dalloc<float>((size_t) MAXB * ID);
+    x.tail = dalloc<float>(TS); x.dead = dalloc<float>(ID); x.pooled = dalloc<uint16_t>((size_t) MAXB * ID);
     x.snap = dalloc<float>(TS); x.bpos = dalloc<int32_t>(1);
     std::vector<int8_t> c(ROWS * HD);
     std::vector<uint16_t> sc(ROWS * HD / 64), hp(ROWS * HD);
@@ -118,7 +132,12 @@ Slot make_slot(std::mt19937& rng) {
         for (auto& v : h) v = nd(rng) * scale;
         up(d, h);
     };
-    rf(x.tail, TS, 1.f); rf(x.dead, ID, 1.f); rf(x.pooled, (size_t) MAXB * ID, 1.f);
+    rf(x.tail, TS, 1.f); rf(x.dead, ID, 1.f);
+    {   // BF16 keys from normal values
+        std::vector<uint16_t> h((size_t) MAXB * ID);
+        for (auto& v : h) { const float f = nd(rng); uint32_t u; std::memcpy(&u, &f, 4); v = (uint16_t) ((u + 0x7fffu + ((u >> 16) & 1u)) >> 16); }
+        up(x.pooled, h);
+    }
     return x;
 }
 Slot clone(const Slot& a) {
@@ -406,7 +425,7 @@ int main(int argc, char** argv) {
                 cmp("kcur", bad(O[0].kcur, O[1].kcur, (size_t) R * NKV * HD), d);
                 cmp("qcur", bad(O[0].qcur, O[1].qcur, (size_t) R * NH * HD), d);
                 cmp("q_idx", bad(O[0].qidx, O[1].qidx, (size_t) R * IQ * ID), d);
-                cmp("scores", bad(O[0].scores, O[1].scores, (size_t) R * MAXB), d);
+                cmp("scores", far(O[0].scores, O[1].scores, (size_t) R * MAXB), d);
                 cmp("ids", bad(O[0].ids, O[1].ids, (size_t) R * cap), d);
                 cmp("attn", bad(O[0].attn, O[1].attn, (size_t) R * NH * HD), d);
                 // every mode gates in the merge (the rotated pools un-turn first), so gated and the q8_1 rows are written

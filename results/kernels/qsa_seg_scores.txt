@@ -1,4 +1,4 @@
-# qsa_seg_scores_bench on GPU 0 (RTX 5090), 50 iterations; hashes equal across versions = bitwise-identical scores
+# qsa_seg_scores_bench on GPU 0 (RTX 5090), 50 iterations unless noted; equal hashes = bitwise-identical scores (C3 changes them: BF16 keys)
 ## basalt-8803663
 qsa_block_scores_seg: 5 slots x 510000 cells, 15 rows: 413.3 us a call, 790 GB/s of pooled keys; 1971906 live scores, hash dfbf4405e4640889
 qsa_block_scores_seg: 5 slots x 510000 cells, 5 rows: 224.9 us a call, 1451 GB/s of pooled keys; 657301 live scores, hash 7e4749c16467115c
@@ -14,3 +14,23 @@ qsa_block_scores_seg: 5 slots x 510000 cells, 15 rows: 273.7 us a call, 1192 GB/
 qsa_block_scores_seg: 5 slots x 510000 cells, 5 rows: 217.5 us a call, 1501 GB/s of pooled keys; 657301 live scores, hash 7e4749c16467115c
 qsa_block_scores_seg: 5 slots x 262144 cells, 15 rows: 150.5 us a call, 1115 GB/s of pooled keys; 1042446 live scores, hash 71bb9d7208115c0c
 qsa_block_scores_seg: 5 slots x 1000 cells, 15 rows: 16.5 us a call, 39 GB/s of pooled keys; 63156 live scores, hash 30b29d3c63137c0e
+## C2-rerun (2026-12-13, before C3, same session as C3; 200 iterations)
+qsa_block_scores_seg: 5 slots x 510000 cells, 15 rows: 272.3 us a call, 1199 GB/s of pooled keys; 1971906 live scores, hash dfbf4405e4640889
+qsa_block_scores_seg: 5 slots x 510000 cells, 5 rows: 217.4 us a call, 1501 GB/s of pooled keys; 657301 live scores, hash 7e4749c16467115c
+qsa_block_scores_seg: 5 slots x 262144 cells, 15 rows: 149.4 us a call, 1123 GB/s of pooled keys; 1042446 live scores, hash 71bb9d7208115c0c
+qsa_block_scores_seg: 5 slots x 131072 cells, 15 rows: 70.6 us a call, 1188 GB/s of pooled keys; 550926 live scores, hash c61338be5a2a9bdb
+qsa_block_scores_seg: 5 slots x 32768 cells, 15 rows: 28.7 us a call, 731 GB/s of pooled keys; 182286 live scores, hash bbbe50b271726aae
+qsa_block_scores_seg: 5 slots x 1000 cells, 15 rows: 16.4 us a call, 39 GB/s of pooled keys; 63156 live scores, hash 30b29d3c63137c0e
+## C3 (BF16 pooled keys + one lane per key block; scores change: checked against a double reference on the same BF16 keys, hashes new)
+reference check: 0 of 1980 scores off
+qsa_block_scores_seg: 5 slots x 510000 cells, 15 rows: 135.1 us a call, 1208 GB/s of pooled keys; 1971906 live scores, hash f12c67eb8d555971
+reference check: 0 of 660 scores off
+qsa_block_scores_seg: 5 slots x 510000 cells, 5 rows: 121.5 us a call, 1343 GB/s of pooled keys; 657301 live scores, hash 74e663d7a769adc0
+reference check: 0 of 1050 scores off
+qsa_block_scores_seg: 5 slots x 262144 cells, 15 rows: 53.5 us a call, 1569 GB/s of pooled keys; 1042446 live scores, hash a5bb2653171b76ad
+reference check: 0 of 555 scores off
+qsa_block_scores_seg: 5 slots x 131072 cells, 15 rows: 35.6 us a call, 1178 GB/s of pooled keys; 550926 live scores, hash 1ba4aff25175493b
+reference check: 0 of 195 scores off
+qsa_block_scores_seg: 5 slots x 32768 cells, 15 rows: 20.5 us a call, 512 GB/s of pooled keys; 182286 live scores, hash 532162e70e21d532
+reference check: 0 of 75 scores off
+qsa_block_scores_seg: 5 slots x 1000 cells, 15 rows: 16.4 us a call, 20 GB/s of pooled keys; 63156 live scores, hash c2d4fd6e785f5f04
