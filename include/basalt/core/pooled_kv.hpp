@@ -23,10 +23,6 @@ struct SharedKvPool {
     std::mutex mu;
 };
 
-/// Bytes [at, at + n) of a cache's cells laid end to end (`row` bytes a cell) between host memory and the card, where cell c
-/// lives at dev + c * cs (cs 0: end to end there too). Synchronous.
-bool cells_copy(uint8_t* host, uint8_t* dev, size_t at, size_t n, size_t row, int64_t cs, bool to_host);
-
 class PooledKv {
 public:
     /// A cache of `per_cell` bytes a position over `cells` positions, reserved on the current device and backed on demand;
@@ -52,17 +48,6 @@ public:
     int64_t backed() const { return backed_; }
     /// The device bytes the caches map now.
     uint64_t backing() const;
-    /// ... of them the per-position caches (the fixed regions left out).
-    uint64_t cell_backing() const;
-    /// One position's bytes across the caches.
-    uint64_t position_bytes() const;
-    /// The fixed regions' bytes (backed once anything is).
-    uint64_t fixed_bytes() const;
-    /// Bytes the session takes from the pool's budget while it backs anything, beyond what it maps: device memory it
-    /// allocates otherwise meanwhile (its own window graphs, given back with trim(0)).
-    void set_unmapped(uint64_t bytes) { unmapped_ = bytes; }
-    /// The device bytes back(1) maps from nothing: the fixed regions and one allocation step of every cache.
-    uint64_t least_backing() const;
     /// The device bytes back(positions) would map beyond what is mapped now (allocation rounding included).
     uint64_t growth(int64_t positions) const;
     /// False once a cache's map, clear or release could not be confirmed (ElasticArray::usable).

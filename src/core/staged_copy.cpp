@@ -127,10 +127,6 @@ bool StagedCopy::copy(void* dst, const void* src, uint64_t bytes, std::string& e
     return true;
 }
 
-bool StagedCopy::copy_rows(void* dst, const void* src, size_t width, size_t rows, size_t src_pitch, std::string& err) {
-    return copy_2d(dst, width, src, src_pitch, width, rows, err);
-}
-
 bool StagedCopy::copy_2d(void* dst, size_t dst_pitch, const void* src, size_t src_pitch, size_t width, size_t rows,
                          std::string& err) {
     if (rows == 0 || width == 0) return true;

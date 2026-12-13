@@ -38,8 +38,6 @@ bool unmap(uint8_t* va, uint64_t bytes, unsigned long long handle);
 unsigned long long create(uint64_t bytes);
 /// Maps the first `bytes` of `handle` at `va`, readable and writable by the current device.
 bool map_handle(uint8_t* va, uint64_t bytes, unsigned long long handle);
-/// Unmaps `[va, va + bytes)` without releasing any handle (the mapping's reference goes with it).
-bool unmap_only(uint8_t* va, uint64_t bytes);
 bool release(unsigned long long handle);
 
 }  // namespace basalt::core::vmm

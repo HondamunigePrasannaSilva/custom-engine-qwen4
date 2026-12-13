@@ -39,10 +39,6 @@ enum PkTrace {
     PK_T_SWIGLU_WAIT, PK_T_SHARED_SEEN, PK_T_COMBINE_END, PK_T_BLOCK_END, PK_T_BLOCK_END_MIN, PK_T_SLOTS
 };
 
-/// Whether pk_moe_experts covers L.
-bool pk_moe_ok(const NativeExpertLayout& L);
-/// Bytes of scratch for pk_moe_experts (gate, up and the SwiGLU rows of up to kDmCap entries).
-size_t pk_moe_scratch_bytes(int n_ff);
 /// Launches the persistent experts + combine on `stream` as a programmatic dependent of the kernel before it (a
 /// PdlScope applies).  Needs co-resident blocks: it leaves an eighth of the SMs to other streams.
 void pk_moe_experts(const NativeExpertLayout& L, const PkMoeArgs& a, void* scratch, void* stream);

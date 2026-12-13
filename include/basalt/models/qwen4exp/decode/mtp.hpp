@@ -128,10 +128,6 @@ public:
     uint64_t vram_bytes() const { return vram_; }
     /// The draft layer's K/V state (read-only: the serve state check hashes it)
     const QsaState& kv_state() const { return st_; }
-    /// KV streaming: refill the ring of the drafter's window from its host copy for a sequence that continues at
-    /// `upto` (a conversation-cache resume). No-op unless the drafter's K/V is a ring.  With batch stores it is the
-    /// main sequence's, and only the blocks the ring does not hold for it come from the host copy.
-    void kv_restore(int64_t upto);
     /// The VRAM bind() will allocate for a native head of `head_row_bytes` per vocabulary row: the draft logits and
     /// the draft head over rt/draft_vocab.bin's subset.  The expert cache is sized before bind(), so it reserves this.
     uint64_t bind_bytes(uint64_t head_row_bytes, int head_type, int64_t n_vocab) const;
@@ -150,17 +146,9 @@ public:
     bool draft(int T, const int32_t* tokens, int64_t p, int a, int32_t* drafts, std::string& err,
                float* probs = nullptr, int* n_drafts = nullptr);
 
-    /// Rows on another GPU brought to the drafter's card now (at most `kRelayRows`): `*staged` is what `prefill` then
-    /// takes in their place, with no copy from the other card left to do.
-    bool stage_rows(const float* R_rows, int n, const float** staged, std::string& err);
-
     /// `draft` from rows that live elsewhere on the drafter's device: copied into the buffer the graphs read first.
     bool draft_from(const float* R_rows, int T, const int32_t* tokens, int64_t p, int a, int32_t* drafts, std::string& err,
                     float* probs = nullptr, int* n_drafts = nullptr);
-
-    /// The first round: one cell (`cell`) from `R_row` (device) and `token` -> T-1 drafts.
-    bool draft_first(int T, const float* R_row, int32_t token, int64_t cell, int32_t* drafts, std::string& err,
-                     float* probs = nullptr, int* n_drafts = nullptr);
 
     void set_ple_session(SessionState* s) { ple_ss_ = s; }
 
@@ -263,9 +251,6 @@ public:
                    ? pend_cell0_[(size_t) id] + (int64_t) pend_tok_[(size_t) id].size() : -1;
     }
     void drop_rows(int id) { if (id >= 0 && (size_t) id < pend_tok_.size()) pend_tok_[(size_t) id].clear(); }
-    /// Diagnostic (gate spec_log): the top-k tokens and softmax probabilities of the last draft's step j, from the
-    /// draft head's logits kept per step.  Returns the count written (0 when the diagnostic is off).
-    int diag_top(int j, int k, int32_t* ids, float* probs) const;
     /// Called once by the next draft() right after its graphs are launched (the host's own work in their shadow).
     void set_launch_hook(std::function<void()> fn) { launch_hook_ = std::move(fn); }
 
@@ -297,7 +282,6 @@ private:
     bool record_forward(int T, int step_row0, cudaStream_t cs, std::string& err, bool reuse_row = false);
     void record_hidden(const float* R, int T, uint8_t* xq, cudaStream_t cs);
     void end_branches();
-    bool capture_prefill(int T, std::string& err);
     bool capture_prefill_dev(int T, std::string& err);   ///< without the mapped staging (inputs copied on device)
     /// all_rows: copy every step / position record (the chain's too) and the threshold bits, for a graph without per-step
     /// copies

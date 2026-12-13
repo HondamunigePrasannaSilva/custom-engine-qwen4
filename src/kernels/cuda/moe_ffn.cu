@@ -147,7 +147,6 @@ __global__ void __launch_bounds__(256) router_kernel(const float* __restrict__ x
 }
 
 __device__ __forceinline__ float load_y(const float* y, size_t i) { return y[i]; }
-__device__ __forceinline__ float load_y(const __half* y, size_t i) { return __half2float(y[i]); }
 
 template <typename Y>
 __global__ void combine_kernel(uint16_t* __restrict__ resid, const Y* __restrict__ y, const float* __restrict__ wgt,
@@ -215,13 +214,6 @@ void combine(uint16_t* resid, const float* y, const float* wgt, const float* sga
              int hidden, void* stream) {
     if (T <= 0) return;
     combine_kernel<float><<<T, 256, 0, (cudaStream_t) stream>>>(resid, y, wgt, sgate, ld, shared, n_used, hidden);
-    check("moe combine");
-}
-
-void combine_f16(uint16_t* resid, const uint16_t* y, const float* wgt, const float* sgate, int ld, const float* shared, int T,
-                 int n_used, int hidden, void* stream) {
-    if (T <= 0) return;
-    combine_kernel<__half><<<T, 256, 0, (cudaStream_t) stream>>>(resid, reinterpret_cast<const __half*>(y), wgt, sgate, ld, shared, n_used, hidden);
     check("moe combine");
 }
 

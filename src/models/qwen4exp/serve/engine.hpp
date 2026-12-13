@@ -138,10 +138,6 @@ inline constexpr float kPairTheta = 0.50f;
 inline constexpr float kPairChainScale = 0.25f;
 inline constexpr double kPairFull = 0.70;   ///< the share of windows accepted whole from which the chain runs on
 
-ConvStateSizes conv_state_sizes(const basalt::core::ModelGeometry& g, const basalt::core::SessionState& ss);
-bool checkpoint_save(ConvCheckpoint& c, const basalt::core::SessionState& ss, const basalt::core::ModelGeometry& g);
-bool checkpoint_restore(const ConvCheckpoint& c, basalt::core::SessionState& ss, const basalt::core::ModelGeometry& g);
-uint64_t conversation_identity(const Options& o, const basalt::core::ModelGeometry& g);
 void seed_usage_from_prompt(std::vector<float>& usage, const std::vector<uint32_t>& hist, int64_t tokens,
                             const std::vector<int32_t>& host_res, const std::vector<uint8_t>& loan_experts,
                             int64_t n_expert, const basalt::core::PeerExperts& peer);
@@ -590,9 +586,6 @@ private:
     /// instead of shrinking the cache
     bool graph_room(uint64_t bytes, std::string& e, const char* what = "batch window graphs",
                     const basalt::core::SessionState* self = nullptr);
-    /// Slots running together keep every expert resident (several slots on the zero-doorbell windows, every expert in
-    /// VRAM): then the slots other than `self` that hold cells, else 0
-    int resident_peers(const basalt::core::SessionState& self);
     /// Slot b's drafter ring set, on its first use (its admission, else a read or a window): room for it out of the expert
     /// cache's budget first, at the bytes the allocation takes on the device.
     bool df_rings(int b, std::string& e);
@@ -608,10 +601,8 @@ private:
     /// The start states the elastic KV's ceiling once everything is loaded, warmed and reserved: the log line, and the word
     /// the INFO facts carry for the server's KV line.
     void state_kv_ceiling();
-    bool cache_regrow(std::string& e);
     bool peer_take(const std::vector<int32_t>& off, std::string& e);
     void peer_due_lent(std::vector<std::pair<int32_t, int32_t>>& lent);
-    bool peer_due_apply(std::string& e);
     // ---- elastic KV per side.  A side is one expert cache whose tail the KV takes: its device (-1: CUDA0, left alone),
     // the layers whose rows it holds (`host_res` is one table, so a side only touches rows [lb, le) x n_expert), and the
     // entries its shrinks evicted.  Side 0 is the CUDA0 cache, the whole model without a split; the stage sides follow.

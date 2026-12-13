@@ -244,18 +244,6 @@ __global__ void pk_shared_done_kernel(unsigned int* sync) { st_release_gpu(sync 
 
 }  // namespace
 
-bool pk_moe_ok(const NativeExpertLayout& L) {
-    if (L.n_ff != 640 || L.n_embd != 2560 || L.up_type != L.gu_type) return false;
-    switch (L.gu_type * 100 + L.d_type) {
-#define PK_OK(TG, TD) case TG * 100 + TD: return true;
-        PK_PAIRS(PK_OK)
-#undef PK_OK
-        default: return false;
-    }
-}
-
-size_t pk_moe_scratch_bytes(int n_ff) { return (size_t) kDmCap * n_ff * 2 * sizeof(float) + 256; }
-
 void pk_moe_experts(const NativeExpertLayout& L, const PkMoeArgs& a, void* scratch, void* stream) {
     float* gate = (float*) scratch;
     float* up = gate + (size_t) kDmCap * L.n_ff;

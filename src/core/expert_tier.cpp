@@ -1019,12 +1019,6 @@ void ExpertTier::publish_held(cudaStream_t stream) {
     cudaEventRecord(held_ev_, stream);
 }
 
-kernels::ResidentTabs ExpertTier::held_tabs(int layer) const {
-    kernels::ResidentTabs t;
-    if (held_dev_ != nullptr) t.add(held_dev_ + (size_t) layer * n_expert_);
-    return t;
-}
-
 // The RAM tier's experts have landed (the pass's pinned staging is freed by then): its spans are pinned.
 bool ExpertTier::land_ram(std::string& err) {
     if (!ram_queued_) return true;
@@ -1325,8 +1319,6 @@ void ExpertTier::begin_token(int n_tokens) {
     window_tokens_.store(std::max(n_tokens, 1), std::memory_order_relaxed);
 }
 
-void ExpertTier::forget_use() { std::fill(looks_.begin(), looks_.end(), (uint16_t) 0); }
-
 bool ExpertTier::lookup(int layer, const int32_t* ids, int k, Lookup& lk, std::string& err) {
     land(layer);
     const uint64_t now = ++tick_;
@@ -1435,15 +1427,6 @@ const uint8_t* ExpertTier::host_blob(int layer, int e) const {
     return nullptr;
 }
 
-bool ExpertTier::all_on_main() const {
-    if (n_layers_ <= 0 || n_expert_ <= 0 || !pending_.empty() || !queue_.empty()) return false;
-    const size_t total = (size_t) n_layers_ * (size_t) n_expert_;
-    if (slots() < (int64_t) total || res_.size() < total) return false;
-    for (size_t i = 0; i < total; ++i)
-        if (res_[i] < 0) return false;
-    return true;
-}
-
 void ExpertTier::start_cpu(int layer, const float* x, const Lookup& lk, float* rows, bool reading) {
     if (!fmt_at_.empty() && has_per_expert(layer)) {
         cpu_start_grouped(layer, x, lk, nullptr, nullptr, nullptr, rows, reading);
@@ -1466,20 +1449,6 @@ void ExpertTier::start_cpu(int layer, const float* x, const Lookup& lk, float* r
     }
     kernels::cpu::native_quant_act(f, x, act_);
     cpu_batch_active_ = pool_->start_split_multi_native(f, cpu_jobs_, n);
-}
-
-void ExpertTier::start_cpu_window(int layer, const float* x, const Lookup& lk, const Use* use, float* rows, bool reading) {
-    int start[kMaxK + 1], tok[kMaxK * kMaxWindow], row[kMaxK * kMaxWindow];
-    int e = 0;
-    for (int i = 0; i < lk.k; ++i) {
-        start[i] = e;
-        for (int j = 0; j < use[i].nt; ++j, ++e) {
-            tok[e] = use[i].tok[j];
-            row[e] = use[i].row[j];
-        }
-    }
-    start[lk.k] = e;
-    start_cpu_rows(layer, x, lk, start, tok, row, rows, reading);
 }
 
 void ExpertTier::start_cpu_rows(int layer, const float* x, const Lookup& lk, const int* start, const int* tok, const int* row,
@@ -1815,20 +1784,6 @@ void ExpertTier::issue(int layer, int pieces) {
     queue_.erase(std::remove_if(queue_.begin(), queue_.end(), [](const Queued& q) { return q.off >= q.bytes; }), queue_.end());
     (void) cudaStreamQuery(out_stream_);   // submit the promotions' copies now, not at the next query
     (void) cudaStreamQuery(copy_stream_);
-}
-
-void ExpertTier::issue_after(int layer, cudaEvent_t ev) {
-    bool main = false, far = false;
-    for (const Queued& q : queue_) main = main || q.p.layer == layer;
-    for (const PeerMove& m : peer_moves_) far = far || (m.layer == layer && m.in_off < m.in_bytes);
-    if (!main && !far) return;
-    cudaStreamWaitEvent(copy_stream_, ev, 0);
-    cudaStreamWaitEvent(out_stream_, ev, 0);
-    if (far) peer_for(layer)->copies_after(ev);
-    gap_marked_ = false;
-    if (far) issue_peer(layer, 0);
-    if (!main) return;
-    issue(layer, 0);
 }
 
 void ExpertTier::pump(int layer, int pieces) {
@@ -2604,23 +2559,6 @@ bool ExpertTier::read_misses(int layer, const int32_t* ids, int k, bool* reading
 }
 
 bool ExpertTier::await_reads(std::string& err) { return reads_.wait(err); }
-
-uint64_t ExpertTier::closed_wanted(uint64_t free_bytes) const {
-    uint64_t closed = 0;
-    const bool tiered_copies = homes_.main == 0 && any_per_expert();
-    if (lent_per_layer_ > 0) {
-        const int64_t want = std::max(lent_per_layer_, planned_per_layer_);
-        closed += tiered_copies ? tiered_base_bytes(want) : (uint64_t) want * one_each_;
-    } else if (partial_lend() && cache_.mapped_bytes() < cache_.full_bytes()) {
-        closed += (uint64_t) (cache_.full_bytes() - cache_.mapped_bytes());
-    } else if (per_layer_ < planned_per_layer_) {
-        closed += tiered_copies ? (tiered_base_bytes(planned_per_layer_) - tiered_base_bytes(per_layer_))
-                                : (uint64_t) (planned_per_layer_ - per_layer_) * one_each_;
-    }
-    if (ext_per_layer_ == 0 && ext_n_ > 0) closed += (uint64_t) ext_n_ * one_each_;
-    if (closed == 0) return 0;
-    return closed + free_floor_ > free_bytes ? closed + free_floor_ - free_bytes : 0;
-}
 
 void ExpertTier::set_free_floor(int64_t mib) { free_floor_ = mib < 0 ? start_floor_ : (uint64_t) mib << 20; }
 

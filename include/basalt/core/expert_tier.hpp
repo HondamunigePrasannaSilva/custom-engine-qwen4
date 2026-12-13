@@ -237,9 +237,6 @@ public:
     /// Main card bytes the tier, the caches and the prompt path leave free: --vram-reserve-mib, or `mib` once set
     /// (`mib` < 0: back to the start's). The arena is not resized here.
     void set_free_floor(int64_t mib);
-    /// The bytes beyond `free_bytes` (the card's free memory) that the slots a shrink, a lend or a cache's grow closed
-    /// need to open again (reclaim, then grow) above the floor; 0 when every planned slot is open.
-    uint64_t closed_wanted(uint64_t free_bytes) const;
     uint64_t free_floor() const { return free_floor_; }
     /// --diag-tier-frozen: the start's placement holds, so a cache that grows never takes the tier's slots.
     bool frozen() const { return s_.diag_tier_frozen; }
@@ -248,9 +245,6 @@ public:
     /// land layer by layer: each before its layer's next lookup (`pump`), so what a lookup finds depends only on the
     /// routing history, as if every copy had landed at the window's start.
     void begin_token(int n_tokens = 1);
-    /// A prompt starts, which may change the topic: the use counts that pick the main card's victims start again (with
-    /// ExpertTierSpec::victim_half_life; the slots keep their experts).
-    void forget_use();
     /// Looks up `ids[0..k)` of `layer` and stamps them as used; `layer`'s queued copies land first. The file experts
     /// among them start reading into the RAM tier (`reading`). An id of -1 (route_tail_skip dropped it) is `dropped`: no
     /// source, no stamp, and fetch, promote and the CPU's share pass it by.
@@ -262,9 +256,6 @@ public:
     /// the caller launches the GPUs' shares; finish_cpu joins it. `lk` and `rows` stay as they are until then.
     /// `reading` picks the experts being read instead of the others: they start once finish_cpu and await_reads returned.
     void start_cpu(int layer, const float* x, const Lookup& lk, float* rows, bool reading = false);
-    /// The same over a window: `x` holds a row per token and each expert i runs over the rows `use[i]` names, into those
-    /// rows of `rows`.
-    void start_cpu_window(int layer, const float* x, const Lookup& lk, const Use* use, float* rows, bool reading = false);
     /// The same over a window of up to kMaxRows rows: expert i runs over the entries [start[i], start[i + 1]), entry j being
     /// token tok[j]'s row and output row row[j]. An expert of more rows than a CPU job takes is several jobs of one blob.
     void start_cpu_rows(int layer, const float* x, const Lookup& lk, const int* start, const int* tok, const int* row, float* rows,
@@ -279,10 +270,6 @@ public:
     /// go out whole and land.
     void mark_gap(cudaStream_t main);
     void pump(int layer, int pieces);
-    /// `layer`'s queued copies (promotions, second card moves) go out whole once `ev` (an event of any card) is reached:
-    /// a model whose windows read the places from tables of their own, which keep the experts where they were until
-    /// the copies land, issues them behind the layer's experts in the next window and lands them (settle) after it.
-    void issue_after(int layer, cudaEvent_t ev);
     static constexpr int kAllPieces = 1 << 20;
     /// Starts the bus copy of the pinned misses of `lk` beyond the CPU's half (core::policy::bus_count) into the VRAM tier; those
     /// experts get a device blob in `lk`, marked `fetched`, so the GPU computes them while the CPU does the rest. With a
@@ -321,23 +308,11 @@ public:
     }
     /// Every second card, in block order (for work each card does once, such as loading kernel modules).
     const std::vector<std::unique_ptr<core::PeerExperts>>& peers() const { return peers_; }
-    /// Index into `peers()` for `layer`, or -1 without peers.
-    int peer_card_index(int layer) const { return peers_.empty() ? -1 : layer_card_[(size_t) layer]; }
-    /// Measured PCIe/SM rates for `layer`'s peer card, or null when no peer owns `layer`.
-    const prefill::ShareRates* share_rates_for(int layer) const {
-        return (size_t) layer < rates_.size() ? &rates_[(size_t) layer] : nullptr;
-    }
-    /// Peer-card VRAM reserve in bytes (`peer_reserve_mib`).
-    uint64_t peer_reserve_bytes() const { return (uint64_t) s_.peer_reserve_mib << 20; }
     /// Number of peer homes per layer (0 without peers) and whether v8 compact per-expert peer slots are active.
     int peer_homes() const { return homes_.peer; }
     bool peer_compact() const { return peer_compact_; }
     /// The first second card's share of a prompt chunk's experts; null without a second card.
     prefill::PeerShare* peer_share() const { return shares_.empty() ? nullptr : shares_[0].get(); }
-    /// The share of `layer`'s prompt experts, opened on peer_for(layer)'s card; null without a second card.
-    prefill::PeerShare* share_for(int layer) const {
-        return shares_.empty() ? nullptr : shares_[(size_t) layer_card_[(size_t) layer]].get();
-    }
     /// Of a prompt layer's experts in pinned RAM (`ram_rows`, in the order the second card takes them), how many the second
     /// card computes beside its own experts' `peer_rows`, against the main card's `main_rows` and bus bytes `main_bytes`, at
     /// the layer's prices (prefill::peer_take). In a ringed chunk of `tokens` rows the main card's link reads ahead while
@@ -345,9 +320,6 @@ public:
     int peer_take(int layer, const std::vector<int64_t>& ram_rows, int64_t main_rows, double main_bytes, int64_t peer_rows,
                   int tokens, double pre_route_cycles) const;
     kernels::cpu::ExpertPool* pool() const { return pool_.get(); }
-    /// The pool itself, shared: a second tier opens with ExpertTierSpec::shared_pool set to this and joins it (the
-    /// split's two cards run one CPU worker budget).
-    const std::shared_ptr<kernels::cpu::ExpertPool>& pool_shared() const { return pool_; }
     const kernels::cpu::NativeFmt& fmt(int layer) const { return fmt_[(size_t) layer]; }
 
     /// The VRAM slots open now, every layer's.
@@ -369,22 +341,14 @@ public:
     /// out on `stream` for the window's routers, the layers that changed since the last window. Copies that land during
     /// the window count from the next one. Only with route_lossy().
     void publish_held(cudaStream_t stream);
-    /// `layer`'s held table as the routing kernels read it (empty without route_lossy()).
-    kernels::ResidentTabs held_tabs(int layer) const;
     /// The tail skip's counters (basalt/kernels/route_lossy.hpp), device; null without route_lossy().
     unsigned long long* route_counts() const { return route_counts_; }
-    /// n_embd zeros on the main card: the output row of a dropped entry.
-    const float* zero_row() const { return zero_row_; }
 
     void report(const char* tag) const;
     /// The routed experts so far: hits of the main card's slots, those plus the CPU's, a bus copy's or the second card's.
     int64_t hits() const { return hits_; }
     int64_t lookups() const { return hits_ + cpu_; }
     int64_t offloaded() const { return fetched_ + peer_hits_; }
-    /// Of the CPU's, those read from the file.
-    int64_t file_lookups() const { return file_hits_; }
-    /// True when every expert of every layer in this tier currently resides on the main card.
-    bool all_on_main() const;
     /// The experts only the file holds.
     program::ExpertSpill spill() const;
     /// The tier's pairs (layer-major) with each one's home (core::ExpertHome) and its lookups since the last call (the first

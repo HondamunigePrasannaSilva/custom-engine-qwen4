@@ -326,11 +326,6 @@ bool Engine::pipe_give_back(std::string& e) {
     return true;
 }
 
-// maps the cache's tail again as far as the free VRAM above the reserve allows, and refills the slots it gets
-// back: each with the expert it held, or (when that one is resident again, or has no RAM copy any more) the
-// layer's most-routed expert that no GPU holds and RAM does
-bool Engine::cache_regrow(std::string& e) { return cache_regrow_side(kv_side(0), e); }
-
 bool Engine::cache_regrow_side(const KvSide& sd, std::string& e) {
     basalt::core::ExpertCache& xc = *sd.cache;
     if (!xc.segmented() || xc.mapped_bytes() >= xc.full_bytes()) return true;
@@ -494,27 +489,6 @@ void Engine::peer_due_lent(std::vector<std::pair<int32_t, int32_t>>& lent) {
         }
     }
     peer_due.resize(kept);
-}
-
-// before the first window: the due handoffs no loan took are copied now
-bool Engine::peer_due_apply(std::string& e) {
-    peer_defer = false;
-    if (peer_due.empty() && peer_due_lent_n == 0) return true;
-    const auto t0 = Clock::now();
-    std::vector<std::pair<int32_t, int32_t>> want;
-    const std::vector<int32_t>& pres = peer.residency();
-    for (const auto& d : peer_due)
-        if (pres[(size_t) d[1]] == d[0] && pres[(size_t) d[2]] < 0 && host_res[(size_t) d[2]] < 0) want.emplace_back(d[0], d[2]);
-    peer_due.clear();
-    int64_t moved = 0;
-    if (!want.empty() && !peer.place(want, moved, e)) { e = "elastic KV: " + e; return false; }
-    basalt::log::info("basalt serve", "elastic KV: the peer took %lld of the %lld experts the KV moved off CUDA0 (%lld "
-                      "with the prompt's loan, the rest in %.1f ms)", (long long) (moved + peer_due_lent_n), (long long) peer_due_off,
-                      (long long) peer_due_lent_n,
-                      std::chrono::duration<double, std::milli>(Clock::now() - t0).count());
-    peer_due_lent_n = 0;
-    peer_due_off = 0;
-    return true;
 }
 
 // `shrink` false: only VRAM that is free now (a prompt read is running beside the windows, its loan in the
@@ -748,8 +722,6 @@ int Engine::resident_peers_side(const KvSide& sd, const basalt::core::SessionSta
     if (o.batch <= 1 || !side_all_resident(sd)) return 0;
     return peers_with_cells(sd, self);
 }
-
-int Engine::resident_peers(const basalt::core::SessionState& self) { return resident_peers_side(kv_side(0), self); }
 
 // A batch window's graphs take `bytes` of device memory: with less than that above the reserve the cache's tail segments go,
 // as for a KV grow, so the graphs are counted in the same budget

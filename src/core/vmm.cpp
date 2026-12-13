@@ -288,17 +288,6 @@ bool map_handle(uint8_t* va, uint64_t bytes, unsigned long long handle) {
     return false;
 }
 
-bool unmap_only(uint8_t* va, uint64_t bytes) {
-    if (va == nullptr || bytes == 0) return true;
-    const Fns& v = fns();
-    if (!v.ok) return false;
-    const CUresult r = v.unmap(reinterpret_cast<CUdeviceptr>(va), (size_t) bytes);
-    if (r == CUDA_SUCCESS) return true;
-    basalt::log::error("basalt memory", "cuMemUnmap failed: %s (%d) for %llu B",
-                       error_name(r), (int) r, (unsigned long long) bytes);
-    return false;
-}
-
 bool release(unsigned long long handle) {
     if (handle == 0) return true;
     const Fns& v = fns();

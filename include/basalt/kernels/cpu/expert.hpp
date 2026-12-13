@@ -61,7 +61,6 @@ struct CpuFeatures {
     /// A one-line description of what is missing, or "ok".
     const char* reason() const;
 };
-CpuFeatures cpu_features();
 
 /// `x` -> `a` in the configured contract. The function name is historical;
 /// `n` must be a multiple of QKA and at most H. No allocation occurs.

@@ -506,12 +506,6 @@ void router_logits_bf16(const float* x, const uint16_t* gate, int n_tokens, cons
     router_logits_impl(x, gate, n_tokens, a, logits, stream);
 }
 
-void router_bf16(const float* x, const uint16_t* gate, const float* bias, int n_tokens, const RouterArgs& a, float* logits,
-                 int32_t* ids, float* weights, void* stream) {
-    router_logits_bf16(x, gate, n_tokens, a, logits, stream);
-    router_select(logits, bias, n_tokens, a, ids, weights, stream);
-}
-
 void router_select(const float* logits, const float* bias, int n_tokens, const RouterArgs& a, int32_t* ids, float* weights,
                    void* stream) {
     if (n_tokens <= 0) return;

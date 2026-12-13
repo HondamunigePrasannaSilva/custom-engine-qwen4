@@ -6,26 +6,6 @@
 
 namespace basalt::core {
 
-bool cells_copy(uint8_t* host, uint8_t* dev, size_t at, size_t n, size_t row, int64_t cs, bool to_host) {
-    const auto one = [&](uint8_t* h, uint8_t* d, size_t k) {
-        return device_copy(to_host ? h : d, to_host ? d : h, k, to_host ? cudaMemcpyDeviceToHost : cudaMemcpyHostToDevice) == cudaSuccess;
-    };
-    if (cs == 0) return one(host, dev + at, n);
-    const auto addr = [&](size_t x) { return dev + (x / row) * (size_t) cs + x % row; };
-    if (at % row != 0) {   // the rest of a cell
-        const size_t k = std::min(n, row - at % row);
-        if (!one(host, addr(at), k)) return false;
-        host += k, at += k, n -= k;
-    }
-    if (const size_t rows = n / row; rows > 0) {
-        const cudaError_t e = to_host ? cudaMemcpy2D(host, row, addr(at), (size_t) cs, row, rows, cudaMemcpyDeviceToHost)
-                                      : cudaMemcpy2D(addr(at), (size_t) cs, host, row, row, rows, cudaMemcpyHostToDevice);
-        if (e != cudaSuccess) return false;
-        host += rows * row, at += rows * row, n -= rows * row;
-    }
-    return n == 0 || one(host, addr(at), n);
-}
-
 void* PooledKv::add(uint64_t per_cell, int64_t cells, std::string& err) {
     auto a = std::make_unique<ElasticArray>();
     if (!a->open(per_cell * (uint64_t) cells, err, 1)) return nullptr;
@@ -120,25 +100,6 @@ uint64_t PooledKv::backing() const {
     return n;
 }
 
-uint64_t PooledKv::cell_backing() const {
-    uint64_t n = 0;
-    for (size_t i = 0; i < arrays_.size(); ++i)
-        if (cell_[i] > 0) n += arrays_[i]->backed();
-    return n;
-}
-
-uint64_t PooledKv::fixed_bytes() const {
-    uint64_t n = 0;
-    for (uint64_t f : fixed_) n += f;
-    return n;
-}
-
-uint64_t PooledKv::least_backing() const {
-    uint64_t n = 0;
-    for (size_t i = 0; i < arrays_.size(); ++i) n += arrays_[i]->growth(want_bytes(cell_[i], fixed_[i], 1, arrays_[i]->capacity())) + arrays_[i]->backed();
-    return n + unmapped_;
-}
-
 uint64_t PooledKv::growth(int64_t positions) const {
     uint64_t n = backed_ == 0 && positions > 0 ? unmapped_ : 0;
     for (size_t i = 0; i < arrays_.size(); ++i) n += arrays_[i]->growth(want_bytes(cell_[i], fixed_[i], positions, arrays_[i]->capacity()));
@@ -155,12 +116,6 @@ bool PooledKv::out_of_memory() const {
     for (const auto& a : arrays_)
         if (a->out_of_memory()) return true;
     return false;
-}
-
-uint64_t PooledKv::position_bytes() const {
-    uint64_t n = 0;
-    for (uint64_t c : cell_) n += c;
-    return n;
 }
 
 }  // namespace basalt::core
