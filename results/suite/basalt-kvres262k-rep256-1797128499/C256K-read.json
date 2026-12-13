@@ -1,0 +1,14 @@
+{
+  "label": "basalt-kvres262k-rep256-C256K-read",
+  "concurrency": 5,
+  "prompt_tokens_approx": 308404,
+  "max_tokens": 1,
+  "wall_s": 0.56,
+  "ok": 5,
+  "failed": 0,
+  "total_out_tokens": 5,
+  "aggregate_tok_s": 9.0,
+  "prompt_tokens_median": 262569,
+  "ttft_s_median": 0.26,
+  "ttft_s_max": 0.3
+}

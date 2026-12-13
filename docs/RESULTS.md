@@ -62,9 +62,13 @@ median and slowest agent counted from each agent's first token:
   is left after its 23.2 GiB model ([log](../results/suite/vllm-512k-does-not-fit/server.log)); it ran with
   `--max-model-len 278528`, 313,103 tokens of KV in total, so from 128K it serves agents in turns (11 preemptions).
   Strata not run at 512K: at 468K it decoded about 1 tok/s.
-- **256K: ours is slower than both Basalts.** `--kv-resident 262144` puts each agent's cells past 262,144 in RAM; at
-  256K plus 2048 out every agent crosses that line by a little and pays for the streamed path, which Basalt without
-  the flag never uses at that size (its KV still fits the card). Below that the three are within noise.
+- **256K: the sweep's 171 for ours was one slow run, not a real gap.** The server's own log had ours at 247 tok/s per
+  agent there (Basalt with the same flags 233, Basalt as shipped 237); only this one point of the sweep shows a
+  client/server gap (every other point agrees within 5%). Repeated three times (`results/suite/*-rep256-*`):
+  ours 239 / 199 / 200, Basalt with the same flags 221 / 201 / 182 (median per agent).
+- **What `--kv-resident` does cost:** prompt reading below 512K. The flag reserves each slot's 262,144 cells on the
+  card at start, so a read borrows the expert cache's slots (and refills them) where Basalt's elastic KV still has
+  room: cold start 5.4 vs 4.8 s at 32K, 19.1 vs 17.8 s at 128K; at 512K both borrow (91 vs 89 s).
 - The 512K point here (C512K, median 196 / slowest 176) and S5 above (214 / 191) are the same scenario in two runs:
   the spread between runs is about 10%.
 - Folders: `basalt-8803663-1797113984`, `basalt-8803663-kvres262k-1797113748`, `ours-e1-c2-1797113508`, `strata-1797114244`, `vllm-1797113097`.
