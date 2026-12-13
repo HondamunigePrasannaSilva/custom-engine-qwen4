@@ -61,6 +61,10 @@ single-stream; the 5-stream figure is the open question.
 
 ## Phase 3 - Claude Code
 
+**Status 2026-12-13: passed** for `claude -p` sessions (multi-tool, streaming, 5 at once, ~200K context each,
+through a tailnet name too); prefix reuse 79-99% per turn. See [RESULTS.md](RESULTS.md#claude-code-end-to-end).
+Open: the interactive app by a person, and sessions near 512K.
+
 The server already speaks the Anthropic API (`/v1/messages`, `count_tokens`, and the
 `/v1/v1/messages` alias). To verify:
 

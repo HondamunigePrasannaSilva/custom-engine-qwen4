@@ -169,6 +169,34 @@ conversation save both assumed 4-byte keys (`slots.cpp`, `conversation_snapshot.
 Test suite: every QSA, commit and conversation test passes; `hc8_parity`, `prefill_hc_up_mix_test` fail on 737b167 as
 well, and `pdl_order` needs `cuobjdump`, which this toolkit does not ship.
 
+## Claude Code end to end
+
+`tools/cc_test/cc_test.sh MODE N` runs N real Claude Code sessions (`claude -p`, Claude Code 2.1.346) at once
+against the engine, each on its own scratch copy, with an empty environment and its own config directory (the
+user's settings and login are not used), tools limited to file tools (and the project's test script for `fix`).
+Server: GPU 0, `--kv nvfp4 --max-context 524288 --max-running 5 --ple-io ram --kv-resident 262144`, `--api-key-file`.
+
+- **fix**: a 4-function package with 3 bugs (case and sort order in `top_words`, stray dashes in `slugify`, a lost
+  last line in `wrap`); pass = all 4 tests pass and the tests are unchanged.
+- **big**: 29 files of this repo's `serve/` (562 KB, ~150K tokens) must be read in full with the Read tool, then
+  each file's top-level function count written to `ANSWER.json`; graded against the real counts. Each session's
+  context reaches ~200K tokens (196,614 measured), five at once ~1M tokens on the card.
+
+| run | sessions | result | per session |
+|---|---|---|---|
+| fix, loopback (`results/claude-code/ours-fix-20261213-132742`) | 5 at once | 5/5 pass, 7-10 turns | 8.3-10.6 s |
+| big, loopback (`results/claude-code/ours-big-20261213-132753`) | 5 at once | 5/5 counts 29/29 exact; session 5 wrote `big/ANSWER.json` instead of `./ANSWER.json` and said it was in the working directory | 70-91 s, 32-36 turns |
+| fix, through the machine's tailnet name, server bound to its Tailscale address (ad-hoc runner, same task) | 5 at once | 5/5 pass | 9.0-10.7 s |
+| earlier ad-hoc runs: fix x1, fix x5, big x1, big x5 | | all pass, all 29/29 | big x1: 20.6 s |
+
+Server-side, from `/metrics` during the big runs: prompts of 192K-204K tokens with 79-99% of each reused from the
+conversation cache; long replies (1.7K-10K tokens) at 147-364 tok/s per agent with five agents working (the
+duration includes reading the new part of the prompt), a single agent ~610 tok/s. No errors in the server log.
+
+Found on the way (test setup, not the engine): Claude Code refuses edits under `~/.claude/` (scratch copies now
+live in `WORK`, default `/tmp/cc-test-$USER`); `--allowed-host` only matters without `--api-key` (with a key the
+Host check is off by design, since the key protects every request).
+
 ## Raw results
 
 | row | folder |

@@ -135,15 +135,44 @@ CUDA_VISIBLE_DEVICES=0 bin/basalt serve ../models/Qwen4-35B-A3B-Basalt/Qwen4-35B
 Model on the card (19 GiB), the n-gram table in RAM (10.7 GiB), each agent's KV past 262,144 cells in pinned RAM.
 Configuration reference: [docs/configuration/](docs/configuration/index.md), [docs/running.md](docs/running.md).
 
-**Claude Code** speaks the Anthropic API, which the server provides at `/v1/messages`:
+## Use it from Claude Code (this PC or a whole tailnet)
+
+The server speaks the Anthropic API (`/v1/messages`), so Claude Code can use it as its model. For up to 5 people
+at once from their own PCs on the same Tailscale network, start it on the tailnet address with a key:
 
 ```bash
-ANTHROPIC_BASE_URL=http://127.0.0.1:8002 ANTHROPIC_AUTH_TOKEN=local \
+head -c 24 /dev/urandom | base64 > ~/.config/qwen4-engine.key && chmod 600 ~/.config/qwen4-engine.key
+CUDA_VISIBLE_DEVICES=0 bin/basalt serve ../models/Qwen4-35B-A3B-Basalt/Qwen4-35B-A3B-NVFP4.basalt \
+  --python .venv/bin/python --host "$(tailscale ip -4)" --port 8002 --api-key-file ~/.config/qwen4-engine.key \
+  --kv nvfp4 --max-context 524288 --max-running 5 --ple-io ram --kv-resident 262144
+```
+
+Each user, on their own PC (`<server>` is the machine's tailnet name, `<key>` the file's content):
+
+```bash
+ANTHROPIC_BASE_URL=http://<server>:8002 ANTHROPIC_AUTH_TOKEN=<key> \
 ANTHROPIC_MODEL=qwen4 ANTHROPIC_SMALL_FAST_MODEL=qwen4 \
 CLAUDE_CODE_MAX_CONTEXT_TOKENS=524288 claude
 ```
 
-(Not yet verified against this tree - it is a gate in [docs/PLAN.md](docs/PLAN.md).)
+- Every request needs the key (401 without it); with a key the server answers to any host name, so no
+  `--allowed-host` is needed. Bound to the tailnet address it is not reachable from the LAN or from `127.0.0.1`.
+- Five sessions run at once, each with its own up-to-512K conversation; a sixth waits for a free slot. Later turns
+  reuse the cached conversation (95-99% of each Claude Code request in our runs), so they start fast.
+- Traffic is plain HTTP; Tailscale encrypts it between machines. Do not expose the port beyond the tailnet.
+- The model is Qwen4-35B-A3B: Claude Code's tools work, the coding is at that model's level.
+
+**Tested** (`tools/cc_test/cc_test.sh`, real `claude -p` sessions, GPU 0, 2026-12-13):
+
+| test | sessions at once | result | time per session |
+|---|---|---|---|
+| fix 3 bugs in a small package until its tests pass | 5 | 5/5 all tests pass, tests untouched | 8-11 s |
+| same, through the tailnet name | 5 | 5/5 | 9-11 s |
+| read 29 source files in full (~150K tokens, ~200K context each, ~1M on the card), count each file's functions | 5 | 5/5 counts exact; 1 wrote its answer to the wrong folder | 65-91 s |
+
+Details and transcripts: [docs/RESULTS.md](docs/RESULTS.md#claude-code-end-to-end), `results/claude-code/`.
+The non-interactive `claude -p` uses the same API as the interactive app; the interactive screen itself was not
+part of the test.
 
 ## Statistics in the terminal
 
