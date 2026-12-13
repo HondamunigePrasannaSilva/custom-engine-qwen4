@@ -98,8 +98,9 @@ def _most(values: list) -> float | None:
     return max(present) if present else None
 
 
-def build(metrics: dict | None) -> dict | None:
-    """The numbers the Overview draws, or None when the server does not serve /metrics (an old server: the caller falls back)."""
+def build(metrics: dict | None, agent_slots: list | None = None) -> dict | None:
+    """The numbers the Overview draws, or None when the server does not serve /metrics (an old server: the caller falls back).
+    `agent_slots`: the server's /slots rows, one per agent, when it serves them."""
     if not isinstance(metrics, dict) or not isinstance(metrics.get("live"), dict):
         return None
     live, engine = metrics["live"], metrics.get("engine") if isinstance(metrics.get("engine"), dict) else {}
@@ -179,6 +180,13 @@ def build(metrics: dict | None) -> dict | None:
                     "tps": request_speed(r), "duration": _num(r.get("duration_s"))} for r in recent[:6]],
         "sampled_at": _num(metrics.get("time")),
     }
+    _one_card(model["gpu"], hw, static, history)
+    model["agents"] = _agents(agent_slots, history)
+    if model["agents"]:                        # several agents: the context bar is all of their KV against all of their windows
+        used = [a["ctx"] for a in model["agents"] if a["ctx"] is not None]
+        model["context"] = (sum(used) if used else None, max_ctx * len(model["agents"]) if max_ctx else None)
+        if model["speed"][1] == "now":
+            model["speed"] = (model["speed"][0], "all agents", model["speed"][2])
     cards = model["gpu"]["cards"]
     if cards:                                  # two or more cards: the tiles say it for the whole computer, the Cards strip says it per card
         g = model["gpu"]
@@ -200,6 +208,80 @@ def build(metrics: dict | None) -> dict | None:
             g["pcie_width"], g["pcie_width_max"] = slow["width"], slow["width_max"]
     return model
 
+
+
+def _one_card(g: dict, hw: dict, static: dict, history: dict) -> None:
+    """A server that lists its one card under hardware.gpus (and its history under history.gpus) instead of the old flat gpu_*
+    fields: the tiles read that card."""
+    raw = hw.get("gpus") if isinstance(hw.get("gpus"), list) else []
+    if len(raw) != 1 or not isinstance(raw[0], dict) or g["util"] is not None:
+        return
+    c = raw[0]
+    hist = (history.get("gpus") or [{}])[0] if isinstance(history.get("gpus"), list) and history.get("gpus") else {}
+    hist = hist if isinstance(hist, dict) else {}
+    series = lambda key, scale=1.0: [(_num(v) / scale if _num(v) is not None else None) for v in (hist.get(key) or [])][-60:]
+    names = static.get("gpus") if isinstance(static.get("gpus"), list) else []
+    g.update(name=g["name"] or (names[0].get("name") if names and isinstance(names[0], dict) else None), count=1.0,
+             util=_num(c.get("util")), util_hist=series("util"), vram_used=_gib(c.get("mem_used")),
+             vram_total=_gib(c.get("mem_total")), vram_hist=series("mem_used", GIB), temp=_num(c.get("temp")),
+             temp_hist=series("temp"), power=_num(c.get("power")), power_limit=_num(c.get("power_limit")),
+             power_hist=series("power"), pcie_rx=_num(c.get("pcie_rx_mb")), pcie_hist=series("pcie_rx_mb"),
+             pcie_gen=_num(c.get("pcie_gen")) or _num(c.get("pcie_gen_max")), pcie_gen_max=_num(c.get("pcie_gen_max")),
+             pcie_width=_num(c.get("pcie_width")), pcie_width_max=_num(c.get("pcie_width_max")))
+
+
+def _agents(slots: list | None, history: dict) -> list[dict]:
+    """One row per engine slot (an agent's conversation): state, context held, tokens out, speed now and its recent history."""
+    if not isinstance(slots, list):
+        return []
+    hist = history.get("slot_tok_s") if isinstance(history.get("slot_tok_s"), list) else []
+    out = []
+    for i, r in enumerate(slots[:16]):
+        if not isinstance(r, dict):
+            continue
+        h = hist[i] if i < len(hist) and isinstance(hist[i], list) else []
+        prompt, read = _num(r.get("prompt_tokens")), _num(r.get("prefill_done"))
+        out.append({"id": i + 1, "state": str(r.get("state") or "idle"), "ctx": _num(r.get("ctx_used")),
+                    "out": _num(r.get("generated")), "tok_s": _num(r.get("tok_s")), "hist": [_num(v) for v in h],
+                    "read": (read / prompt) if prompt and read is not None else None})
+    return out
+
+
+def _agents_block(agents: list[dict], width: int, glyphs: str, accent: str, blue: str, dot: str) -> list[Text]:
+    """The Agents panel: a heading with the totals, then per agent its state, context, a speed bar, a sparkline and tokens out.
+    Bars share one scale (the fastest agent, at least 300 tok/s), so agents compare at a glance."""
+    busy = [a for a in agents if a["state"] != "idle"]
+    total = sum(a["tok_s"] or 0.0 for a in agents if a["state"] == "decoding")
+    head = Text(no_wrap=True, overflow="crop")
+    head.append("Agents  ", style=f"bold {accent}")
+    states = {}
+    for a in busy:
+        name = "reading" if a["state"] == "prefill" else a["state"]
+        states[name] = states.get(name, 0) + 1
+    summary = f" {dot} ".join(f"{n} {st}" for st, n in states.items()) or "all idle"
+    head.append(summary + (f" {dot} {total:,.0f} tok/s together" if total else ""), style="dim")
+    lines = [head]
+    hi = max([300.0] + [a["tok_s"] or 0.0 for a in agents])
+    spark_w, fixed = 16, 3 + 11 + 8 + 14 + 2 + 12
+    bar_w = max(8, width - fixed - spark_w)
+    for a in agents:
+        t = Text(no_wrap=True, overflow="crop")
+        st = {"decoding": "decoding", "prefill": "reading", "idle": "idle"}.get(a["state"], a["state"])
+        colour = accent if st == "decoding" else blue if st == "reading" else GREY
+        t.append(f"{a['id']:>2} ", style="bold")
+        t.append(("● " if glyphs != "ascii" else "* ") + f"{st:<9}", style=colour)
+        t.append(f"{k(a['ctx']):>6}  " if a["ctx"] else f"{'--':>6}  ", style="default" if a["ctx"] else "dim")
+        if st == "reading":
+            t.append_text(bar(a["read"], bar_w, glyphs, blue))
+            t.append(f"  {(a['read'] or 0) * 100:>6.0f}% read", style=blue)
+        else:
+            t.append_text(bar((a["tok_s"] or 0.0) / hi if st == "decoding" else None, bar_w, glyphs, accent))
+            t.append(f"  {fmt(a['tok_s'] if st == 'decoding' else None, 1):>6} tok/s", style="bold" if st == "decoding" else "dim")
+        t.append("  ")
+        t.append(spark(a["hist"], spark_w, glyphs, lo=0, hi=hi), style=colour)
+        t.append(f" {tokens(a['out']):>7} out" if a["out"] else "", style="dim")
+        lines.append(t)
+    return lines
 
 
 # Copied from Strata's serve/telemetry.py: the only name the monitor used from Strata's server package.
@@ -395,7 +477,8 @@ def render(model: dict, *, width: int, height: int, connection: str, connection_
                  style=state_color if state != "Idle" else "dim")
     right.append("   ")
     right.append(f"[{marker}]", style=f"bold {accent}" if marker == "LIVE" else "bold yellow")
-    label = f"{model.get('model') or ''} {k(ctx_max) if ctx_max else ''}".strip()
+    window = model.get("max_context")                    # one agent's window (the context bar may sum several)
+    label = f"{model.get('model') or ''} {k(window) if window else ''}".strip()
     # S2: the state and its marker are the part nobody may lose ("... 64K  ● Wai" at 80 columns): the model's name gives way first (it ends with an
     # ellipsis, the context size stays), then the address. Wide windows are as before.
     prefix = f"ENGINE  {view_label}   "
@@ -409,7 +492,7 @@ def render(model: dict, *, width: int, height: int, connection: str, connection_
         right.append(f"[{marker}]", style=f"bold {accent}" if marker == "LIVE" else "bold yellow")
         room = width - len(right.plain) - 2 - len(prefix)
     if len(connection) + 3 + len(label) > room:
-        ctx_tail = k(ctx_max) if ctx_max else ""
+        ctx_tail = k(window) if window else ""
         name = str(model.get("model") or "")
         keep = room - len(connection) - 3 - len(ctx_tail) - 2     # the name's share, with its ellipsis and the space before the context size
         if name and keep >= 6:
@@ -520,7 +603,7 @@ def render(model: dict, *, width: int, height: int, connection: str, connection_
     ram_frac = (ram_used / ram_total) if ram_used is not None and ram_total else None
     lines: list[Text] = []
     t = Text(no_wrap=True, overflow="crop")
-    t.append("Context fill  ", style=f"bold {accent}")
+    t.append("Context fill  " if not model.get("agents") else f"Context, {len(model['agents'])} agents  ", style=f"bold {accent}")
     t.append(f"{k(ctx_used)} / {k(ctx_max)}" + (f"  {used_ctx * 100:.0f}%" if used_ctx is not None else ""))
     lines += [t, bar(used_ctx, left_w, glyphs, accent)]
     t = Text(no_wrap=True, overflow="crop")
@@ -541,7 +624,8 @@ def render(model: dict, *, width: int, height: int, connection: str, connection_
     for col, just in cols:
         req.add_column(col, justify=just, no_wrap=True)
     strip_rows = (1 + min(ncards, 4) + (1 if ncards > 4 else 0) + 1) if ncards else 0
-    show = max(2, min(6, height - 20 - strip_rows))
+    agent_rows = len(model.get("agents") or []) + 2 if model.get("agents") else 0
+    show = max(2, min(6, height - 20 - strip_rows - agent_rows))
     for r in model["recent"][:show]:
         stamp = time.strftime("%H:%M:%S", time.localtime(r["time"])) if r["time"] else "--"
         cells = [stamp, Text(r["state"], style=plain(accent) if r["state"] == "Done" else plain(RED if r["state"] == "Error" else AMBER)),
@@ -567,5 +651,7 @@ def render(model: dict, *, width: int, height: int, connection: str, connection_
     parts: list[Any] = [head, tabs, rule, st, state_bar, *gap, row(tiles1), row(tiles2)]
     if ncards and not tight:                                 # (a window of fewer than 24 rows has no room for the strip: each card is on the Hardware page, and the help line stays)
         parts += [Text(""), _cards_strip(cards, glyphs, accent, ascii_mode, width)]
-    parts += [bottom, *gap, hint]
+    if model.get("agents"):
+        parts += [Text(""), *_agents_block(model["agents"], min(width, 110), glyphs, accent, blue, dot)]
+    parts += [Text(""), bottom, *gap, hint]
     return Group(*parts)

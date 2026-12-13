@@ -15,10 +15,10 @@ imports, and the data files it reads were copied; see [What was extracted](#what
 - **Many agents:** continuous batching of up to 5 sequences, speculative decoding (MTP drafts), conversation cache.
 - **One card:** everything measured here runs on GPU 0 alone.
 
-![Five agents decoding at 510K context each, live in the terminal monitor](docs/img/tui_serving.png)
+![Five agents decoding at ~500K context each, live in the terminal monitor](docs/img/tui_overview.png)
 
-*The terminal monitor while 5 agents decode at once, each with ~510K tokens of context: 171-196 tok/s per agent,
-the card at 99%.*
+*The terminal monitor (`monitor/monitor.py`) while 5 agents decode at once, each holding ~500K tokens of context:
+178-265 tok/s per agent, 1,080 tok/s together, the RTX 5090 at 99% and 477 W.*
 
 ## Results
 
@@ -156,8 +156,8 @@ uv pip install --python .venv/bin/python -r requirements-monitor.txt     # textu
 .venv/bin/python monitor/monitor.py --once [--json]      # one snapshot
 ```
 
-Views: overview, serving (press `2`: every agent's slot with its context, tokens out and tok/s, as in the image at
-the top), requests, engine, hardware, logs. Against this server it reads `/health`, `/v1/status`, `/metrics` and
+Views: overview (the image at the top: card tiles with a minute of history, and an **Agents** panel with each
+agent's state, context, speed bar, speed sparkline and tokens out), serving, requests, engine, hardware, logs. Against this server it reads `/health`, `/v1/status`, `/metrics` and
 `/slots`; fields only Strata's newer `/v1/telemetry` reports (groups, batch rows, admission) show `--`.
 
 ## Tests

@@ -322,7 +322,12 @@ class MonitorApp(App):
             return
         try:
             from strata_cli import overview
-            self.metrics_model = overview.build(await asyncio.to_thread(getter, "/metrics"))
+            metrics = await asyncio.to_thread(getter, "/metrics")
+            try:
+                slots = await asyncio.to_thread(getter, "/slots")     # per-agent rows; an older server has none
+            except Exception:                            # noqa: BLE001
+                slots = None
+            self.metrics_model = overview.build(metrics, slots)
         except Exception:                                # noqa: BLE001 - an older server has no /metrics: keep the earlier Overview
             self.metrics_model = None
 
