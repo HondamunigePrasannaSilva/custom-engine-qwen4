@@ -115,9 +115,9 @@ server's usage report. S1 and S2 run a warm-up round first, which is not reporte
 | change | what it does | effect |
 |---|---|---|
 | E1 (setting) | `--kv-resident 262144`: KV past 262,144 cells per agent in pinned RAM, streamed | every expert stays on the card at 512K (expert hit 100% vs 74-80%); +55% at S5 |
-| **C1 (code)** | `block_scores_seg_kernel`: the QSA indexer's block scores reduce eight rows' 32 dot products in one transposed butterfly (31 shuffles instead of 160); scores bit for bit unchanged | 413 -> 293 us a layer at 5 x 510K x 15 rows; +11% at S5 vs Basalt with E1 |
-| **C2 (code)** | the same kernel runs two 8-row trees side by side above 8 rows (their shuffles overlap), one tree at 8 or fewer | 293 -> 274 us a layer; S5 214 / 191 vs Basalt's 180 / 163 (+19%) |
-| **C3 (code)** | the indexer's pooled keys stored in BF16 (FP32 before), and `block_scores_seg_kernel` gives each key block one lane that reads its 256-byte row once per run of a slot's rows | 272 -> 135 us a layer; 512K 145 -> 174 tok/s per agent (+20%); quality unchanged within noise (below) |
+| **C1 Butterfly (code)** | `block_scores_seg_kernel`: the QSA indexer's block scores reduce eight rows' 32 dot products in one transposed butterfly (31 shuffles instead of 160); scores bit for bit unchanged | 413 -> 293 us a layer at 5 x 510K x 15 rows; +11% at S5 vs Basalt with E1 |
+| **C2 Twin trees (code)** | the same kernel runs two 8-row trees side by side above 8 rows (their shuffles overlap), one tree at 8 or fewer | 293 -> 274 us a layer; S5 214 / 191 vs Basalt's 180 / 163 (+19%) |
+| **C3 Half-width keys (code)** | the indexer's pooled keys stored in BF16 (FP32 before), and `block_scores_seg_kernel` gives each key block one lane that reads its 256-byte row once per run of a slot's rows | 272 -> 135 us a layer; 512K 145 -> 174 tok/s per agent (+20%); quality unchanged within noise (below) |
 
 C1 is checked by `qsa_seg_scores_bench`, which pins a hash of every score at 5 x 510K, and by Basalt's
 `qsa_seg_parity`. Plan and next changes: [PLAN.md](PLAN.md) Phase 5.

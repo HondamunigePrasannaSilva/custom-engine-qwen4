@@ -119,8 +119,8 @@ def cold_plot():
 def kernel_plot():
     """The QSA indexer block scores (C1, C2, C3) at 5 agents x 510K, 15 rows: microseconds a layer."""
     text = (RES / "kernels" / "qsa_seg_scores.txt").read_text()
-    names = {"basalt-8803663": ("Basalt 8803663", OTHER), "C1": ("ours, C1: one transposed butterfly", OURS),
-             "C2": ("ours, C2: two trees interleaved", OURS), "C3": ("ours, C3: BF16 keys, a lane per block", OURS)}
+    names = {"basalt-8803663": ("Basalt 8803663", OTHER), "C1": ("C1 Butterfly", OURS),
+             "C2": ("C2 Twin trees", OURS), "C3": ("C3 Half-width keys", OURS)}
     rows = []
     for part in text.split("## ")[1:]:
         key = part.split()[0]
@@ -308,9 +308,9 @@ if __name__ == "__main__":
     kernel_plot()
     before_after_plot("C3: BF16 pooled indexer keys + a lane per key block. 5 agents, GPU 0, same flags; dots are single runs.",
                       "ours-before-idxbf16", "ours-after-idxbf16", "c3_before_after.png",
-                      "C3, before and after: tokens per agent, 5 agents")
+                      "C3 Half-width keys, before and after: tokens per agent")
     quality_plot("before-bf16idx", "after-bf16idx", "c3_quality.png",
-                 "C3 quality: BF16 indexer keys against FP32, same text")
+                 "C3 Half-width keys, quality: BF16 against FP32 keys")
     # (a): all five agents' tokens / wall time / 5, so an engine that serves agents in turns gets no credit for the wait
     sweep_figure("sweep_decode.png", [
         ("(a) Tokens per agent", "per_agent_incl_wait", False, "tok/s per agent, waiting included"),
