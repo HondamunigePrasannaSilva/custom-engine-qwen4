@@ -18,13 +18,11 @@ import matplotlib.pyplot as plt
 ROOT = Path(__file__).resolve().parents[1]
 RES, OUT = ROOT / "results", ROOT / "docs" / "img"
 OURS, OTHER, OTHER2, INK, MUTED, GRID = "darkgreen", "#9a9a9a", "#c4c4c4", "#1f1f1f", "#5c5c5c", "#e6e6e6"
-TARGET = 100
 
 # label shown -> (suite label, or a fixed folder), colour. Order is the bars' order, top to bottom.
 RUNS = [
     ("Strata 0.2.29", "strata", OTHER2),
-    ("Basalt 8803663", "basalt-8803663", OTHER2),
-    ("Basalt 8803663, same flags as ours", "basalt-8803663-kvres262k", OTHER),
+    ("Basalt 8803663 (same flags as ours)", "basalt-8803663-kvres262k", OTHER),
     ("vLLM (qwen4 image)", "vllm", OTHER2),
     ("ours", "ours-e1-c2", OURS),
 ]
@@ -89,8 +87,6 @@ def decode_plot():
                 extra = "does not fit on one card (313K tokens of KV in total)"
             rows.append((name, med, c, extra))
         hbars(ax, rows, "tok/s", xmax, note=title)
-        ax.axvline(TARGET, color=INK, linestyle=(0, (3, 3)), linewidth=1)
-    axes[0].set_title("- - -  target: 100 tok/s per agent", loc="right", fontsize=9, color=INK, pad=6)
     axes[-1].set_xlabel("decode speed per agent, median of 5 (tok/s, higher is better)", fontsize=9, color=MUTED)
     fig.suptitle("Decode speed per agent, 5 agents at once, one RTX 5090", x=0.01, ha="left", fontsize=12,
                  color=INK, fontweight="bold")
@@ -152,7 +148,7 @@ def sweep_points(label, key, read):
     return xs, ys
 
 
-def sweep_plot(fname, title, key, read, ylabel, target=None, logy=False):
+def sweep_plot(fname, title, key, read, ylabel, logy=False):
     fig, ax = plt.subplots(figsize=(9.6, 5.0))
     if logy:
         ax.set_yscale("log")
@@ -195,9 +191,6 @@ def sweep_plot(fname, title, key, read, ylabel, target=None, logy=False):
         ax.minorticks_off()
     else:
         ax.set_ylim(bottom=0)
-    if target:
-        ax.axhline(target, color=INK, linestyle=(0, (3, 3)), linewidth=1)
-        ax.text(30, target, f"target {target} tok/s", fontsize=8, color=INK, va="bottom")
     for sp in ("top", "right"):
         ax.spines[sp].set_visible(False)
     for sp in ("left", "bottom"):
@@ -294,9 +287,9 @@ if __name__ == "__main__":
                  "C3 quality: BF16 indexer keys vs FP32, same text, one RTX 5090")
     # all five agents' tokens / wall time / 5: an engine that serves agents in turns gets no credit for the waiting
     sweep_plot("sweep_decode.png", "Tokens per agent vs context, 5 agents sharing one RTX 5090",
-               "per_agent_incl_wait", False, "tok/s per agent, waiting included (higher is better)", target=TARGET)
+               "per_agent_incl_wait", False, "tok/s per agent, waiting included (higher is better)")
     sweep_plot("sweep_decode_slowest.png", "Slowest of 5 agents vs context, one RTX 5090",
-               "per_stream_tok_s_min", False, "tok/s, slowest agent (higher is better)", target=TARGET)
+               "per_stream_tok_s_min", False, "tok/s, slowest agent (higher is better)")
     sweep_plot("sweep_cold_start.png", "Cold start vs context: 5 fresh prompts until the last first token",
                "ttft_s_max", True, "seconds, log scale (lower is better)", logy=True)
     print("wrote", ", ".join(sorted(p.name for p in OUT.glob("*.png"))))

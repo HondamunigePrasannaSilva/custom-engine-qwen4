@@ -398,7 +398,7 @@ def render(model: dict, *, width: int, height: int, connection: str, connection_
     label = f"{model.get('model') or ''} {k(ctx_max) if ctx_max else ''}".strip()
     # S2: the state and its marker are the part nobody may lose ("... 64K  ● Wai" at 80 columns): the model's name gives way first (it ends with an
     # ellipsis, the context size stays), then the address. Wide windows are as before.
-    prefix = f"STRATA  {view_label}   "
+    prefix = f"ENGINE  {view_label}   "
     room = width - len(right.plain) - 2 - len(prefix)             # what the address and the model name may take
     ellipsis = "." if ascii_mode else "…"
     if len(connection) + 3 + len(label) > room:                   # first the state's long words ("Waiting for a request") become its name ("Idle")

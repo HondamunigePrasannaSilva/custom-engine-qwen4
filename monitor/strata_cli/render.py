@@ -400,7 +400,7 @@ def _wide_serving(lines: list[str], snapshot: dict, width: int, height: int,
     else:
         left.append("Request identity unavailable; showing engine slots")
         for row in work.get("slots") or []:
-            left.append(_line(f"{_replica_short(row)}slot {number(row.get('slot')):<2} group {number(row.get('group')):<2} {field(row.get('state'), 10)} in {number(row.get('prompt_tokens')):<7} {_request_work(row)}", left_width))
+            left.append(_line(f"{_replica_short(row)}slot {number(row.get('slot')):<2} group {number(row.get('group')):<2} {field(row.get('state'), 10)} in {number(row.get('prompt_tokens')):<7} {_request_work(row)}  {number(row.get('tok_s'), ' tok/s', 1)}", left_width))
     # Reserve space for group occupancy, mapping provenance and the footer at standard 30-row terminals.
     count = min(max(len(left), len(devices) + 1), max(1, height - len(lines) - 8))
     right = ["GPU SENSORS  (per card)"]
@@ -501,7 +501,7 @@ def _render_view(snapshot: dict, view: str, width: int = 80, height: int = 24,
             marker = f"[FROZEN/{short}]" if short else "[FROZEN]"
         else:
             marker = f"[{labels[state]}]"
-    lines = [f"STRATA  {view.title():<10} {safe(connection, max(0, width - 42))} {marker}"]
+    lines = [f"ENGINE  {view.title():<10} {safe(connection, max(0, width - 42))} {marker}"]
     if tiny:       # a small window: the tabs (names kept, the selected one marked) and, under them, the keys that matter
         lines += [nav.plain(VIEWS.index(view), width, connect), f"{nav.keys(connect)} views  q quit  ? help"[:width]]
     else:
@@ -512,7 +512,7 @@ def _render_view(snapshot: dict, view: str, width: int = 80, height: int = 24,
         title, message, action = {
             "connecting": ("CONNECTING", "Waiting for the first telemetry snapshot.",
                            "The monitor will update automatically."),
-            "disconnected": ("CONNECTION LOST", "Strata is not responding.",
+            "disconnected": ("CONNECTION LOST", "The server is not responding.",
                              "Retrying automatically; press r now."),
             "auth_required": ("AUTHORIZATION REQUIRED", "The telemetry credential was rejected.",
                               "Update the saved connection; press r."),

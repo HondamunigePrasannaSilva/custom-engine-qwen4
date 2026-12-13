@@ -112,7 +112,7 @@ class Endpoint:
         return self.root + self.prefix
 
     def get(self, path: str) -> dict[str, Any]:
-        if path not in ("/v1/telemetry", "/v1/status", "/metrics", "/health"):
+        if path not in ("/v1/telemetry", "/v1/status", "/metrics", "/health", "/slots"):
             raise ValueError("endpoint is not part of the read-only telemetry contract")
         headers = {"Accept": "application/json", "User-Agent": "Strata-Terminal/0.1"}
         if self.credential:
@@ -136,12 +136,12 @@ class Endpoint:
                                   http_status=e.code) from e
             raise ClientError(f"telemetry request failed: HTTP {e.code}", http_status=e.code) from e
         except (urllib.error.URLError, TimeoutError, socket.timeout, OSError) as e:
-            raise ClientError(f"cannot reach Strata server: {type(e).__name__}") from e
+            raise ClientError(f"cannot reach the server: {type(e).__name__}") from e
         try:
             data = json.loads(body)
         except (ValueError, UnicodeDecodeError, RecursionError) as e:
             raise ClientError("server returned malformed JSON telemetry") from e
-        if not isinstance(data, dict):
+        if not isinstance(data, list if path == "/slots" else dict):
             raise ClientError("server returned a non-object telemetry response")
         return data
 
@@ -162,8 +162,30 @@ class Endpoint:
             if e.http_status != 404:
                 raise
             return sanitize_telemetry(normalize_status_only(self.get("/v1/status")))
+        live = metrics.get("live")
+        if isinstance(live, dict) and not isinstance(live.get("slots"), list):
+            # this engine's /metrics holds slot counts; its per-slot rows are at /slots
+            try:
+                live["slots"] = slot_rows(self.get("/slots"), time.time())
+            except ClientError:
+                pass
         status = self.get("/v1/status")
         return sanitize_telemetry(normalize_legacy(metrics, status))
+
+
+def slot_rows(rows: list, now: float) -> list[dict]:
+    """The engine's /slots rows in the legacy live.slots shape (its "prefill" is the monitor's "reading")."""
+    out = []
+    for r in rows[:64]:
+        if not isinstance(r, dict):
+            continue
+        started = _number(r.get("started"))
+        out.append({"slot": r.get("id"), "state": "reading" if r.get("state") == "prefill" else r.get("state"),
+                    "request_id": None, "held_tokens": r.get("ctx_used"), "prompt_tokens": r.get("prompt_tokens"),
+                    "prompt_read": r.get("prefill_done"), "generated": r.get("generated"), "tok_s": r.get("tok_s"),
+                    "elapsed_s": round(now - started, 1) if started is not None and r.get("state") != "idle" else None})
+    return out
+
 
 
 def _number(value: Any) -> int | float | None:
@@ -546,7 +568,8 @@ def normalize_legacy(metrics: dict[str, Any], status: dict[str, Any]) -> dict[st
             recent.append({k: row.get(k) for k in ("id", "time", "duration_s", "finish", "prompt_tokens",
                                                       "reused", "output_tokens", "prompt_ms", "decode_ms",
                                                       "first_engine_token_s")})
-    return {"schema_version": 1, "source": "legacy-adapter", "sampled_at": _number(metrics.get("time")),
+    return {"schema_version": 1, "source": "legacy-adapter",
+            "sampled_at": _number(metrics.get("time")) or time.time(),   # this engine's /metrics carries no time: just fetched
             "instance": {"boot_time": _number(status.get("started")), "server": _short(status.get("service"))},
             "model": {"id": _short(status.get("model")), "loaded": status.get("loaded") if isinstance(status.get("loaded"), bool) else None,
                       "context": _number(status.get("cache_max_tokens"))},
@@ -578,3 +601,8 @@ def normalize_legacy(metrics: dict[str, Any], status: dict[str, Any]) -> dict[st
                         "batch_window_source": None,
                         "stage_in_flight": "unavailable", "stage_in_flight_source": None,
                         "per_device": "measured" if safe_devices else "unavailable"}}
+
+
+assert slot_rows([{"id": 1, "state": "prefill", "started": 10.0, "tok_s": 0.0}, "x"], 12.5) == [
+    {"slot": 1, "state": "reading", "request_id": None, "held_tokens": None, "prompt_tokens": None, "prompt_read": None,
+     "generated": None, "tok_s": 0.0, "elapsed_s": 2.5}]
