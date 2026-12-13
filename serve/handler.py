@@ -151,6 +151,10 @@ def starting_guard(method):
     return guarded
 
 
+WEB_TYPES = {".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8",
+             ".svg": "image/svg+xml", ".png": "image/png", ".webp": "image/webp"}
+
+
 def make_handler(target: Service | Router):
     router = target if isinstance(target, Router) else Router([target])
     shared = router.shared                                  # the settings every model shares
@@ -492,6 +496,23 @@ def make_handler(target: Service | Router):
             self.end_headers()
             self.wfile.write(body)
 
+        def _bytes(self, body: bytes, content_type: str, cache: str | None = None) -> None:
+            self.send_response(200)
+            self.send_header("Content-Type", content_type)
+            if cache:
+                self.send_header("Cache-Control", cache)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _static(self, folder, name: str, types: dict, cache: str) -> None:
+            """A file of serve/web (or a folder of it) by its bare name: 404 for a path, an unknown type or a missing file."""
+            f = ROOT / "serve" / "web" / folder / name
+            ext = os.path.splitext(name)[1]
+            if "/" in name or "\\" in name or ext not in types or not f.is_file():
+                return self._json(404, {"error": {"message": "not found"}})
+            self._bytes(f.read_bytes(), types[ext], cache)
+
         def _died(self, e) -> str:
             """An engine error's message; the restart hint applies while the server runs."""
             return str(e) if router.stopping else f"{e}; the next request restarts it"
@@ -520,44 +541,11 @@ def make_handler(target: Service | Router):
         def do_GET(self):
             path = request_path(self.path)
             if path.startswith("/fonts/"):
-                name = path[len("/fonts/"):]
-                f = ROOT / "serve" / "web" / "fonts" / name
-                if "/" in name or "\\" in name or not name.endswith(".woff2") or not f.is_file():
-                    self._json(404, {"error": {"message": "not found"}})
-                    return
-                body = f.read_bytes()
-                self.send_response(200)
-                self.send_header("Content-Type", "font/woff2")
-                self.send_header("Cache-Control", "max-age=86400")
-                self.send_header("Content-Length", str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
-                return
+                return self._static("fonts", path[len("/fonts/"):], {".woff2": "font/woff2"}, "max-age=86400")
             if path.startswith("/web/"):
-                name = path[len("/web/"):]
-                types = {".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8",
-                         ".svg": "image/svg+xml", ".png": "image/png", ".webp": "image/webp"}
-                f = ROOT / "serve" / "web" / name
-                ext = os.path.splitext(name)[1]
-                if "/" in name or "\\" in name or ext not in types or not f.is_file():
-                    self._json(404, {"error": {"message": "not found"}})
-                    return
-                body = f.read_bytes()
-                self.send_response(200)
-                self.send_header("Content-Type", types[ext])
-                self.send_header("Cache-Control", "no-cache")
-                self.send_header("Content-Length", str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
-                return
+                return self._static("", path[len("/web/"):], WEB_TYPES, "no-cache")
             if path in ("", "/api-monitor"):                # one shell serves both views; it is inert without the data, so it needs no key
-                body = (ROOT / "serve" / "web" / "index.html").read_bytes()
-                self.send_response(200)
-                self.send_header("Content-Type", "text/html; charset=utf-8")
-                self.send_header("Content-Length", str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
-                return
+                return self._bytes((ROOT / "serve" / "web" / "index.html").read_bytes(), "text/html; charset=utf-8")
             if path == "/api/monitor":
                 if not self._authorized():
                     return
@@ -583,14 +571,7 @@ def make_handler(target: Service | Router):
                             svcs = list(router.services) if hasattr(router, "services") else [router.shown()]
                         snap_of = router.prom_snapshot if hasattr(router, "prom_snapshot") else lambda s: s.prom_snapshot()
                         entries = [(router.metrics(s, model_queue=True), snap_of(s)) for s in svcs]
-                        body = render_prometheus(entries).encode("utf-8")
-                        self.send_response(200)
-                        self.send_header("Content-Type", PROM_CT)
-                        self.send_header("Cache-Control", "no-cache")
-                        self.send_header("Content-Length", str(len(body)))
-                        self.end_headers()
-                        self.wfile.write(body)
-                        return
+                        return self._bytes(render_prometheus(entries).encode("utf-8"), PROM_CT, "no-cache")
                     shown = router.shown() if name is None else router.service_for(name)
                     if shown is None:
                         self._json(404, {"error": {"message": "model not found"}})

@@ -682,6 +682,126 @@ class Service:
                     self.vram_queued = None
                 self.vram_cv.notify_all()
 
+    def _unqueue(self, wait_key) -> None:
+        with self.status_lock:
+            self.status["queued"] -= 1
+            self.waiting.pop(id(wait_key), None)
+
+    def _admit(self, cancel, wait_key, par):
+        """Wait for a request's turn: a queued VRAM resize first, then (one sequence at a time) the FIFO, yielding
+        ("ping", None) while it waits so a client with a stream idle timeout does not abort a healthy queued request.
+        Returns the turn to hold, or None when cancelled while queued. Either way out of the queue but holding the
+        turn, the request is no longer counted as queued; so too if the consumer closes the generator at a ping."""
+        try:
+            open_gate = yield from self._vram_gate(cancel)
+        except BaseException:
+            self._unqueue(wait_key)
+            raise
+        if not open_gate:
+            self._unqueue(wait_key)
+            return None
+        turn = contextlib.ExitStack()
+        if not par:                                       # batch slots run requests concurrently, so no FIFO
+            got = False
+            try:
+                while not got and not cancel.is_set():
+                    got = self.fifo.acquire(timeout=QUEUE_BEAT_S)
+                    if got:
+                        turn.callback(self.fifo.release)
+                    elif cancel.is_set():
+                        break
+                    else:
+                        yield "ping", None
+            except BaseException:
+                self._unqueue(wait_key)
+                raise
+            if not got or cancel.is_set():
+                turn.close()                              # cancellation may win while the FIFO is acquired
+                self._unqueue(wait_key)
+                return None
+        return turn
+
+    def _record_done(self, st, ids, n, finish, path, engine_last0, before, reused0, prompt_ms0, cancel, timings,
+                     arrived=None, passes=False):
+        """A finished request's accounting, under status_lock while `st` is still busy: totals, the slot's last use,
+        the history row (and the team usage log), the timings and the done line. `arrived` also records it in the
+        Prometheus histograms; `passes` takes a reply decoded over several engine runs as one. Returns the timings."""
+        last = dict(getattr(self.engine, "last", {}) or {}) \
+            if getattr(self.engine, "last", None) is not engine_last0 else {}
+        if passes and (st.get("passes") or 0) > 1 and last.get("decode_ms") is not None:
+            last["decode_ms"], last["generated"] = st["decode_ms"], st["decoded"]
+        if reused0 is not None and last.get("reused") is not None:
+            last["reused"] = reused0
+            if prompt_ms0 is not None:
+                last["prompt_ms"] = prompt_ms0
+        started = st.get("started", time.time())
+        hit_rate = round(last["hits"] / last["lookups"], 3) if last.get("lookups") else None
+        # experts read over PCIe or computed elsewhere are not in the hit rate's lookups
+        routed = (last.get("lookups") or 0) + (last.get("offloaded") or 0)
+        pcie_share = round(last["offloaded"] / routed, 3) if last.get("offloaded") is not None and routed else None
+        ssd_share = round(last["file_reads"] / routed, 3) if last.get("file_reads") and routed else None
+        seen = prompt_tokens_seen(len(ids), last)   # less than len(ids) when cancelled mid-read
+        account = self.accounting
+        account.requests_done += 1
+        for key, add in (("prompt", seen), ("reused", last.get("reused") or 0), ("written", n),
+                         ("prompt_ms", last.get("prompt_ms") or 0.0), ("decode_ms", last.get("decode_ms") or 0.0)):
+            account.totals[key] += add
+        account._save_totals()
+        if st.get("slot") is not None:
+            self.slot_last[st["slot"]] = {"ctx": seen + n, "offered": last.get("drafts_offered"),
+                                          "accepted": last.get("drafts_accepted"), "at": time.time()}
+        ft = st.get("first_token")
+        ttft = ft - st["started"] if ft and st.get("started") else None
+        now_done = time.time()
+        if arrived is not None:
+            account.prom.record(
+                finish=finish,
+                ttft_s=(ft - arrived) if ft else None,
+                duration_s=now_done - arrived,
+                decode_ms=last.get("decode_ms"), output_tokens=n,
+                drafts_offered=last.get("drafts_offered"), drafts_accepted=last.get("drafts_accepted"),
+            )
+        windows, window_tokens = st.get("windows") or 0, st.get("window_tokens") or 0
+        dl = window_tokens / windows if windows else None
+        self.history.append({
+            **({"gpu": self.pool_gpu} if self.pool_gpu is not None else {}),
+            "id": f"r_{account.requests_done:04d}", "path": path, "slot": self._slot_of(st), "user": st.get("user"),
+            "time": started, "duration_s": round(now_done - started, 1), "finish": finish,
+            "prompt_tokens": seen, "reused": last.get("reused"), "output_tokens": n,
+            "prompt_ms": last.get("prompt_ms"),
+            "decode_tok_s": round(last["generated"] / (last["decode_ms"] / 1000), 1)
+            if n and last.get("generated") and last.get("decode_ms") else None,
+            "hit_rate": hit_rate, "pcie_share": pcie_share, "ssd_share": ssd_share,
+            "drafts_offered": last.get("drafts_offered"),
+            "drafts_accepted": last.get("drafts_accepted"),
+            "ttft_s": round(ttft, 2) if ttft is not None else None,
+            "draft_len": round(dl, 2) if dl is not None else None})
+        self._note_best(self.history[-1])
+        team_users.record(self.history[-1])
+        fresh = getattr(self.engine, "last", None)
+        if fresh is not None and fresh is not before:      # a DONE line arrived for this request
+            timings = request_timings(seen, n, last, windows=windows, window_tokens=window_tokens)
+            self.last_timings = dict(timings, at=int(time.time())) if timings else None
+        self.last_request_at = time.time()
+        rate = n / max(1e-6, time.time() - ft) if ft else 0.0
+        print(done_line(self._slot_of(st), seen, n, finish, cancel.is_set(), timings, ttft, rate,
+                        dl, hit_rate, pcie_share, ssd_share), flush=True)
+        return timings
+
+    def _release(self, st, par) -> None:
+        """A request's status entry, done (under status_lock): with batch slots the newest one still running is shown."""
+        st["busy"] = False
+        st.pop("tail", None)                     # drop the tail once done
+        st.pop("tool", None)
+        if par:
+            self.live_reqs.pop(id(st), None)
+            if self.live_reqs:
+                self.status.update(list(self.live_reqs.values())[-1][0])
+            else:
+                self.status.update(busy=False)
+                self.status.pop("tail", None)
+                self.status.pop("tool", None)
+
     def _vram_gate(self, cancel):
         """A request waits here while a resize is queued, with keep-alives; False when it was cancelled."""
         while True:
@@ -1802,48 +1922,11 @@ class Service:
                                               "model": getattr(self.request_ctx, "model", None) or self.model,
                                               "prompt_tokens": len(ids), "started": time.time()}
         try:
-            try:
-                open_gate = yield from self._vram_gate(cancel)   # a queued VRAM resize goes first
-            except BaseException:                        # the consumer closed us at a ping: no longer queued
-                with self.status_lock:
-                    self.status["queued"] -= 1
-                    self.waiting.pop(id(wait_key), None)
-                raise
-            if not open_gate:                            # cancelled while queued
-                with self.status_lock:
-                    self.status["queued"] -= 1
-                    self.waiting.pop(id(wait_key), None)
+            turn = yield from self._admit(cancel, wait_key, par)
+            if turn is None:                             # cancelled while queued
                 yield "done", {"finish": "cancel", "completion_tokens": 0, "reused": 0, "timings": None,
                                "reasoning_tokens": 0}
                 return
-            # batch slots run requests concurrently, so no fifo
-            turn = contextlib.ExitStack()
-            if not getattr(self.engine, "batch", 0):
-                # A request waiting for the single turn sends a keep-alive now and then, so a client with a stream idle
-                # timeout does not abort a healthy queued request; one that left while queued gives its place up.
-                got = False
-                try:
-                    while not got and not cancel.is_set():
-                        got = self.fifo.acquire(timeout=QUEUE_BEAT_S)
-                        if got:
-                            turn.callback(self.fifo.release)
-                        elif cancel.is_set():
-                            break
-                        else:
-                            yield "ping", None
-                except BaseException:                    # the consumer closed us at a ping: no longer queued
-                    with self.status_lock:
-                        self.status["queued"] -= 1
-                        self.waiting.pop(id(wait_key), None)
-                    raise
-                if not got or cancel.is_set():
-                    turn.close()                        # cancellation may win while the FIFO is acquired
-                    with self.status_lock:
-                        self.status["queued"] -= 1
-                        self.waiting.pop(id(wait_key), None)
-                    yield "done", {"finish": "cancel", "completion_tokens": 0, "reused": 0, "timings": None,
-                                   "reasoning_tokens": 0}
-                    return
             with turn:
                 try:
                     with self.status_lock:
@@ -2327,86 +2410,15 @@ class Service:
                     # settle status and history under the fifo, before the next request sets its own
                     with self.status_lock:
                         if st.get("busy"):
-                            # same object as before: no DONE arrived
-                            last = dict(getattr(self.engine, "last", {}) or {}) \
-                                if getattr(self.engine, "last", None) is not engine_last0 else {}
-                            if (st.get("passes") or 0) > 1 and last.get("decode_ms") is not None:
-                                last["decode_ms"], last["generated"] = st["decode_ms"], st["decoded"]
-                            if reused0 is not None and last.get("reused") is not None:
-                                last["reused"] = reused0
-                                if prompt_ms0 is not None:
-                                    last["prompt_ms"] = prompt_ms0
-                            started = st.get("started", time.time())
-                            hit_rate = round(last["hits"] / last["lookups"], 3) if last.get("lookups") else None
-                            # experts read over PCIe or computed elsewhere are not in the hit rate's lookups
-                            routed = (last.get("lookups") or 0) + (last.get("offloaded") or 0)
-                            pcie_share = round(last["offloaded"] / routed, 3) \
-                                if last.get("offloaded") is not None and routed else None
-                            ssd_share = round(last["file_reads"] / routed, 3) if last.get("file_reads") and routed else None
-                            seen = prompt_tokens_seen(len(ids), last)   # less than len(ids) when cancelled mid-read
-                            account = self.accounting
-                            account.requests_done += 1
-                            for key, add in (("prompt", seen), ("reused", last.get("reused") or 0), ("written", n),
-                                             ("prompt_ms", last.get("prompt_ms") or 0.0),
-                                             ("decode_ms", last.get("decode_ms") or 0.0)):
-                                account.totals[key] += add
-                            account._save_totals()
-                            if st.get("slot") is not None:
-                                self.slot_last[st["slot"]] = {"ctx": seen + n, "offered": last.get("drafts_offered"),
-                                                              "accepted": last.get("drafts_accepted"), "at": time.time()}
-                            ft = st.get("first_token")
-                            ttft = ft - st["started"] if ft and st.get("started") else None
-                            now_done = time.time()
-                            account.prom.record(
-                                finish=finish,
-                                ttft_s=(ft - arrived) if ft else None,
-                                duration_s=now_done - arrived,
-                                decode_ms=last.get("decode_ms"), output_tokens=n,
-                                drafts_offered=last.get("drafts_offered"), drafts_accepted=last.get("drafts_accepted"),
-                            )
-                            windows, window_tokens = st.get("windows") or 0, st.get("window_tokens") or 0
-                            dl = window_tokens / windows if windows else None
-                            self.history.append({
-                                **({"gpu": self.pool_gpu} if self.pool_gpu is not None else {}),
-                                "id": f"r_{account.requests_done:04d}", "path": path, "slot": self._slot_of(st), "user": st.get("user"),
-                                "time": started, "duration_s": round(now_done - started, 1), "finish": finish,
-                                "prompt_tokens": seen, "reused": last.get("reused"), "output_tokens": n,
-                                "prompt_ms": last.get("prompt_ms"),
-                                "decode_tok_s": round(last["generated"] / (last["decode_ms"] / 1000), 1)
-                                if n and last.get("generated") and last.get("decode_ms") else None,
-                                "hit_rate": hit_rate, "pcie_share": pcie_share, "ssd_share": ssd_share,
-                                "drafts_offered": last.get("drafts_offered"),
-                                "drafts_accepted": last.get("drafts_accepted"),
-                                "ttft_s": round(ttft, 2) if ttft is not None else None,
-                                "draft_len": round(dl, 2) if dl is not None else None})
-                            self._note_best(self.history[-1])
-                            team_users.record(self.history[-1])
-                            fresh = getattr(self.engine, "last", None)
-                            if fresh is not None and fresh is not before:      # a DONE line arrived for this request
-                                timings = request_timings(seen, n, last, windows=windows, window_tokens=window_tokens)
-                                self.last_timings = dict(timings, at=int(time.time())) if timings else None
-                            self.last_request_at = time.time()
-                            now = time.time()
-                            rate = n / max(1e-6, now - ft) if ft else 0.0
-                            print(done_line(self._slot_of(st), seen, n, finish, cancel.is_set(), timings, ttft, rate,
-                                            dl, hit_rate, pcie_share, ssd_share), flush=True)
+                            timings = self._record_done(st, ids, n, finish, path, engine_last0, before, reused0,
+                                                        prompt_ms0, cancel, timings, arrived=arrived, passes=True)
                             if finish == "length" and parser.state == "reasoning":
                                 print("[server] warning: max tokens reached while thinking, no answer "
                                       "(set reasoning_budget_tokens, or start with --reasoning-budget-tokens)",
                                       flush=True)
                             if DEBUG and raw_ids:
                                 print(f"[server] raw: {self.tok.decode(raw_ids)!r}", flush=True)
-                        st["busy"] = False
-                        st.pop("tail", None)                     # drop the tail once done
-                        st.pop("tool", None)
-                        if par:
-                            self.live_reqs.pop(id(st), None)
-                            if self.live_reqs:              # the newest request still running
-                                self.status.update(list(self.live_reqs.values())[-1][0])
-                            else:
-                                self.status.update(busy=False)
-                                self.status.pop("tail", None)
-                                self.status.pop("tool", None)
+                        self._release(st, par)
         finally:
             if emb:
                 Path(emb).unlink(missing_ok=True)
@@ -2456,50 +2468,14 @@ class Service:
                 self.waiting[id(wait_key)] = {"api": "completions", "model": self.model,
                                               "prompt_tokens": len(ids), "started": time.time()}
         try:
-            try:
-                open_gate = yield from self._vram_gate(cancel)
-            except BaseException:
-                with self.status_lock:
-                    self.status["queued"] -= 1
-                    self.waiting.pop(id(wait_key), None)
-                raise
-            if not open_gate:
-                with self.status_lock:
-                    self.status["queued"] -= 1
-                    self.waiting.pop(id(wait_key), None)
+            turn = yield from self._admit(cancel, wait_key, par)
+            if turn is None:                             # cancelled while queued
                 yield "done", {"finish": "cancel", "completion_tokens": 0, "reused": 0, "timings": None,
                                "prompt_tokens": len(ids)}
                 return
-            turn = contextlib.ExitStack()
-            if not par:
-                got = False
-                try:
-                    while not got and not cancel.is_set():
-                        got = self.fifo.acquire(timeout=QUEUE_BEAT_S)
-                        if got:
-                            turn.callback(self.fifo.release)
-                        elif cancel.is_set():
-                            break
-                        else:
-                            yield "ping", None
-                except BaseException:
-                    with self.status_lock:
-                        self.status["queued"] -= 1
-                        self.waiting.pop(id(wait_key), None)
-                    raise
-                if not got or cancel.is_set():
-                    turn.close()                        # cancellation may win while the FIFO is acquired
-                    with self.status_lock:
-                        self.status["queued"] -= 1
-                        self.waiting.pop(id(wait_key), None)
-                    yield "done", {"finish": "cancel", "completion_tokens": 0, "reused": 0, "timings": None,
-                                   "prompt_tokens": len(ids)}
-                    return
             with turn:
                 try:
-                    with self.status_lock:
-                        self.status["queued"] -= 1
-                        self.waiting.pop(id(wait_key), None)
+                    self._unqueue(wait_key)
                     with (self.fifo if par else contextlib.nullcontext()):
                         self.ensure_loaded()
                     with self.status_lock:
@@ -2524,7 +2500,6 @@ class Service:
                                                    session=session) if emb \
                             else self.engine.generate(prompt, cap, sampling, cancel, session=session)
                         seg = []
-                        drained = False
                         try:
                             last_out = time.monotonic()
                             for t in gen:
@@ -2564,8 +2539,6 @@ class Service:
                                 if stops is not None and stops.hit is not None:
                                     finish = "stop"         # gen.close() below STOPs the engine
                                     break
-                            else:
-                                drained = True
                         except EngineDied as e:
                             finish = "error"
                             self._say_died(e)
@@ -2612,68 +2585,9 @@ class Service:
                 finally:
                     with self.status_lock:
                         if st.get("busy"):
-                            last = dict(getattr(self.engine, "last", {}) or {}) \
-                                if getattr(self.engine, "last", None) is not engine_last0 else {}
-                            if reused0 is not None and last.get("reused") is not None:
-                                last["reused"] = reused0
-                                if prompt_ms0 is not None:
-                                    last["prompt_ms"] = prompt_ms0
-                            started = st.get("started", time.time())
-                            hit_rate = round(last["hits"] / last["lookups"], 3) if last.get("lookups") else None
-                            routed = (last.get("lookups") or 0) + (last.get("offloaded") or 0)
-                            pcie_share = round(last["offloaded"] / routed, 3) \
-                                if last.get("offloaded") is not None and routed else None
-                            ssd_share = round(last["file_reads"] / routed, 3) \
-                                if last.get("file_reads") and routed else None
-                            seen = prompt_tokens_seen(len(ids), last)
-                            account = self.accounting
-                            account.requests_done += 1
-                            for key, add in (("prompt", seen), ("reused", last.get("reused") or 0), ("written", n),
-                                             ("prompt_ms", last.get("prompt_ms") or 0.0),
-                                             ("decode_ms", last.get("decode_ms") or 0.0)):
-                                account.totals[key] += add
-                            account._save_totals()
-                            if st.get("slot") is not None:
-                                self.slot_last[st["slot"]] = {"ctx": seen + n, "offered": last.get("drafts_offered"),
-                                                              "accepted": last.get("drafts_accepted"),
-                                                              "at": time.time()}
-                            ft = st.get("first_token")
-                            ttft = ft - st["started"] if ft and st.get("started") else None
-                            windows, window_tokens = st.get("windows") or 0, st.get("window_tokens") or 0
-                            dl = window_tokens / windows if windows else None
-                            self.history.append({
-                                **({"gpu": self.pool_gpu} if self.pool_gpu is not None else {}),
-                                "id": f"r_{account.requests_done:04d}", "path": path, "slot": self._slot_of(st), "user": st.get("user"),
-                                "time": started, "duration_s": round(time.time() - started, 1), "finish": finish,
-                                "prompt_tokens": seen, "reused": last.get("reused"), "output_tokens": n,
-                                "prompt_ms": last.get("prompt_ms"),
-                                "decode_tok_s": round(last["generated"] / (last["decode_ms"] / 1000), 1)
-                                if n and last.get("generated") and last.get("decode_ms") else None,
-                                "hit_rate": hit_rate, "pcie_share": pcie_share, "ssd_share": ssd_share,
-                                "drafts_offered": last.get("drafts_offered"),
-                                "drafts_accepted": last.get("drafts_accepted"),
-                                "ttft_s": round(ttft, 2) if ttft is not None else None,
-                                "draft_len": round(dl, 2) if dl is not None else None})
-                            self._note_best(self.history[-1])
-                            team_users.record(self.history[-1])
-                            fresh = getattr(self.engine, "last", None)
-                            if fresh is not None and fresh is not before:
-                                timings = request_timings(seen, n, last, windows=windows, window_tokens=window_tokens)
-                                self.last_timings = dict(timings, at=int(time.time())) if timings else None
-                            self.last_request_at = time.time()
-                            now = time.time()
-                            rate = n / max(1e-6, now - ft) if ft else 0.0
-                            print(done_line(self._slot_of(st), seen, n, finish, cancel.is_set(), timings, ttft,
-                                            rate, dl, hit_rate, pcie_share, ssd_share), flush=True)
-                        st["busy"] = False
-                        st.pop("tail", None)
-                        if par:
-                            self.live_reqs.pop(id(st), None)
-                            if self.live_reqs:
-                                self.status.update(list(self.live_reqs.values())[-1][0])
-                            else:
-                                self.status.update(busy=False)
-                                self.status.pop("tail", None)
+                            timings = self._record_done(st, ids, n, finish, path, engine_last0, before, reused0,
+                                                        prompt_ms0, cancel, timings)
+                        self._release(st, par)
         finally:
             if emb:
                 Path(emb).unlink(missing_ok=True)
