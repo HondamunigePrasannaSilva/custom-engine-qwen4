@@ -176,3 +176,25 @@ suite (`docs/precision/quality-suite.md`) shows no KLD regression; otherwise it 
 - **HuggingFace `cuda-kernels` skill** (github.com/huggingface/kernels). Tried 2026-12-12,
   removed. It requires kernel-builder, the Python limited API, `torch` bindings and Nix; this
   engine has none of them. Its guides cover sm_90/80/75, not sm_120.
+
+### Profile after C2 (2026-12-13, GPU 0, 5 agents)
+
+Where a decode round goes, from `--profile` (512K) and an Nsight Systems trace (32K, kernel time exclusive of the
+PDL overlap; `WRAP="nsys launch ..." scripts/suite_engine.sh`):
+
+| part | 32K, us a round | 512K, ms a window | note |
+|---|---|---|---|
+| routed experts (gate_up_tma + down_tma) | 2,690 | 3.2 | about the time the selected experts' NVFP4 weights take to read |
+| dense projections (dense_sk*, q8p chain, bf16 mmvf) | 2,170 | (in the stages below) | |
+| GDN core (fused chain: qkv/z, conv, recurrence, norm, out-proj) | ~1,100 | 1.9 | profile names it "out-proj" |
+| QSA indexer block scores (C1, C2) | 230 | 2.8 | 1.2 TB/s of the card's ~1.8 |
+| output head (int8 GEMM over the vocabulary) | 314 | 0.34 | bandwidth bound |
+| drafter (DFlash2, 6 small layers + head), GPU between windows | ~1,200 | 1.2-1.4 | serial: the next window needs its drafts |
+
+- The 1.2-1.4 ms "between windows" is the drafter's GPU time (host timers: `draft_end`, the first wait, 1.1-1.3 ms;
+  planning, accept, emit and commit together under 0.1 ms). The GDN commit (0.46 ms) already runs beside it.
+- Tried and dropped: prefetching the next key block in `block_scores_seg_kernel` (registers: 581 vs 274 us).
+- The 256K dip in the first sweep was one slow run (repeats: ours 239/199/200 vs Basalt 221/201/182).
+
+Next candidates, by size: the drafter's 1.2 ms (fewer launches, or overlapping it with the GDN commit and the next
+window's input staging); the indexer at 512K (2.8 ms, 0.6 TB/s short of bandwidth); the dense projections at 17 rows.

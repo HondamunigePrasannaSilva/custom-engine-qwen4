@@ -1,0 +1,17 @@
+{
+  "label": "prof-c2-C512K",
+  "concurrency": 5,
+  "prompt_tokens_approx": 599000,
+  "max_tokens": 2048,
+  "wall_s": 12.72,
+  "ok": 5,
+  "failed": 0,
+  "total_out_tokens": 8929,
+  "aggregate_tok_s": 701.9,
+  "per_stream_tok_s_median": 169.3,
+  "per_stream_tok_s_min": 165.7,
+  "per_stream_tok_s_max": 179.8,
+  "prompt_tokens_median": 509214,
+  "ttft_s_median": 0.97,
+  "ttft_s_max": 1.02
+}

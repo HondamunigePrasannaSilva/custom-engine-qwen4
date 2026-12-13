@@ -3,7 +3,8 @@
 #   scripts/suite_engine.sh LABEL ENGINE_ROOT [extra serve flags...]
 #   e.g. scripts/suite_engine.sh basalt-8803663 ../third-party/basalt
 #        scripts/suite_engine.sh ours .
-# PACK, PORT, SCEN (default S1-S5) and SEED_BASE can be set in the environment.
+# PACK, PORT, SCEN (default S1-S5), SEED_BASE and WRAP (a command the server runs under, e.g. nsys launch ...) can be set
+# in the environment.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 LABEL=$1 ENG="$(cd "$2" && pwd)"; shift 2
@@ -11,7 +12,7 @@ PACK=${PACK:-$ROOT/../models/Qwen4-35B-A3B-Basalt/Qwen4-35B-A3B-NVFP4.basalt}
 PORT=${PORT:-8002}
 LOG="$ROOT/.run/serve-$LABEL.log"
 mkdir -p "$ROOT/.run"
-(cd "$ENG" && CUDA_VISIBLE_DEVICES=0 exec bin/basalt serve "$PACK" --python "$ROOT/.venv/bin/python" --port "$PORT" \
+(cd "$ENG" && CUDA_VISIBLE_DEVICES=0 exec ${WRAP:-} bin/basalt serve "$PACK" --python "$ROOT/.venv/bin/python" --port "$PORT" \
    --kv nvfp4 --max-context 524288 --max-running 5 --ple-io ram "$@") > "$LOG" 2>&1 &
 SERVER=$!
 trap 'kill -TERM $SERVER 2>/dev/null; wait $SERVER 2>/dev/null' EXIT
