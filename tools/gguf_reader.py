@@ -135,11 +135,5 @@ class GGUFFile:
         return struct.unpack(f"<{fmt}", fh.read(size))[0], name
 
     # ------------------------------------------------------------------ helpers
-    def by_type(self) -> dict[str, int]:
-        out: dict[str, int] = {}
-        for t in self.tensors:
-            out[t.type_name] = out.get(t.type_name, 0) + 1
-        return dict(sorted(out.items(), key=lambda kv: -kv[1]))
-
     def find(self, needle: str) -> list[TensorInfo]:
         return [t for t in self.tensors if needle in t.name]

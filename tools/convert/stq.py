@@ -18,7 +18,6 @@ A PAIR1 tile is 2 n bytes (16 n bits) of 256 steps of n / 16 bits; the pack stor
 """
 from __future__ import annotations
 
-import hashlib
 
 import numpy as np
 
@@ -118,12 +117,6 @@ def table(name: str):
         raise StqError(f"codebook table {name!r} is not one this converter holds ({', '.join(sorted(TABLES))})") from None
 
 
-def digest_of(codebook: str, n_lo: int, rows) -> str:
-    """The digest a pack stamps: sha256 over one text line per row, `<n>,<constants as 8 hex digits>`."""
-    text = "".join("%d,%s\n" % (n_lo + 2 * i, ",".join("%08x" % c for c in r)) for i, r in enumerate(rows))
-    return hashlib.sha256(text.encode("ascii")).hexdigest()[:8]
-
-
 def half_sum_scaled(h: np.ndarray) -> np.ndarray:
     """halfSumScaled of uint32 words, as fp16 bits (uint16): f16(f16(lo) + f16(hi)) then * 4096, one rounding each."""
     h = np.ascontiguousarray(h, dtype=np.uint32)
@@ -139,15 +132,6 @@ def pair_decode(cw: np.ndarray, n: int) -> np.ndarray:
     product = (np.ascontiguousarray(cw, dtype=np.uint32) * np.uint32(mult)).astype(np.uint32)
     rotl = ((product << np.uint32(rot)) | (product >> np.uint32(32 - rot))).astype(np.uint32)
     return np.stack([half_sum_scaled(product & np.uint32(mask0)), half_sum_scaled(rotl & np.uint32(mask1))], axis=-1)
-
-
-def spec1_decode(cw: np.ndarray, n: int, window: int) -> np.ndarray:
-    """The fp16 bits of every SPEC1 codeword of rate n at `window` (a codeword is masked to the window)."""
-    name = "spec1-w15" if window == 15 else "spec1-w16"
-    _, _, n_lo, rows, _ = table(name)
-    mult, mask = rows[(n - n_lo) // 2]
-    cw = np.ascontiguousarray(cw, dtype=np.uint32) & np.uint32((1 << window) - 1)
-    return half_sum_scaled((cw * np.uint32(mult)) & np.uint32(mask))
 
 
 def step_ends(n: int) -> np.ndarray:
@@ -191,17 +175,6 @@ def tile_weights(tiles: np.ndarray, n: int) -> np.ndarray:
     out[:, perm[0::2]] = w[:, :, 0]
     out[:, perm[1::2]] = w[:, :, 1]
     return out
-
-
-def pair_major_to_pack(tiles: np.ndarray, it: int, ot: int, n: int) -> np.ndarray:
-    """An expert's pair-major tiles [OT/2][IT][2][n] back to the pack order [IT][OT][n] (Sushi's tileMajorInverse)."""
-    src = np.ascontiguousarray(tiles).reshape(ot // 2, it, 2, n)
-    dst = np.empty((it, ot, n), dtype=src.dtype)
-    for pair in range(ot // 2):
-        for tk in range(it):
-            for o in range(2):
-                dst[tk, pair * 2 + o] = src[pair, tk, o]
-    return dst
 
 
 def weight(trellis: np.ndarray, suh: np.ndarray, svh: np.ndarray, n: int, codebook: str = "pair1",
