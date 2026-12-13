@@ -24,6 +24,7 @@ class Shared:
     def __init__(self, logs):
         self.logs = logs
         self.api_key = ""
+        self.users = None                       # serve.users.Users with --users-file: one key per team member
         self.image_sources = ImageSources()
         self.cors_origins: list[str] = []
         self.session_headers: tuple[str, ...] = ()

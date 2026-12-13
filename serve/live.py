@@ -18,6 +18,7 @@ class LiveRequest:
         self.id = rid
         self.session = session
         self.client_id = client_id
+        self.user = None                         # the team user whose key sent it (--users-file), else None
         self.state = "queued"
         self.thinking = None                     # whether the reply thinks; None until the prompt is rendered
         self.answer_now = threading.Event()

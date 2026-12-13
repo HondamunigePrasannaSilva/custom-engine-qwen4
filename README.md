@@ -137,29 +137,49 @@ Configuration reference: [docs/configuration/](docs/configuration/index.md), [do
 
 ## Use it from Claude Code (this PC or a whole tailnet)
 
-The server speaks the Anthropic API (`/v1/messages`), so Claude Code can use it as its model. For up to 5 people
-at once from their own PCs on the same Tailscale network, start it on the tailnet address with a key:
+The server speaks the Anthropic API (`/v1/messages`), so Claude Code can use it as its model. For a team on the
+same Tailscale network, each person gets their own API key, like an Anthropic console for the office:
 
 ```bash
-head -c 24 /dev/urandom | base64 > ~/.config/qwen4-engine.key && chmod 600 ~/.config/qwen4-engine.key
+# once, as admin: your own admin key, then one key per person (printed once; only a hash is kept)
+head -c 24 /dev/urandom | base64 > ~/.config/qwen4-admin.key && chmod 600 ~/.config/qwen4-admin.key
+.venv/bin/python tools/keys.py ~/.config/qwen4-users.json add alice      # alice: qk-...
+.venv/bin/python tools/keys.py ~/.config/qwen4-users.json add bob --max-running 3
+
 CUDA_VISIBLE_DEVICES=0 bin/basalt serve ../models/Qwen4-35B-A3B-Basalt/Qwen4-35B-A3B-NVFP4.basalt \
-  --python .venv/bin/python --host "$(tailscale ip -4)" --port 8002 --api-key-file ~/.config/qwen4-engine.key \
+  --python .venv/bin/python --host "$(tailscale ip -4)" --port 8002 \
+  --api-key-file ~/.config/qwen4-admin.key --users-file ~/.config/qwen4-users.json \
   --kv nvfp4 --max-context 524288 --max-running 5 --ple-io ram --kv-resident 262144
 ```
 
-Each user, on their own PC (`<server>` is the machine's tailnet name, `<key>` the file's content):
+Each person, on their own PC (`<server>` is the machine's tailnet name, `<their key>` the `qk-...` key):
 
 ```bash
-ANTHROPIC_BASE_URL=http://<server>:8002 ANTHROPIC_AUTH_TOKEN=<key> \
+ANTHROPIC_BASE_URL=http://<server>:8002 ANTHROPIC_AUTH_TOKEN=<their key> \
 ANTHROPIC_MODEL=qwen4 ANTHROPIC_SMALL_FAST_MODEL=qwen4 \
 CLAUDE_CODE_MAX_CONTEXT_TOKENS=524288 claude
 ```
 
-- Every request needs the key (401 without it); with a key the server answers to any host name, so no
-  `--allowed-host` is needed. Bound to the tailnet address it is not reachable from the LAN or from `127.0.0.1`.
+Managing the team, while the server runs (it re-reads the users file; no restart):
+
+| command (`tools/keys.py USERS_FILE ...`) | effect |
+|---|---|
+| `add NAME [--max-running N]` | a new user; prints their key once (default: 2 requests at once) |
+| `revoke NAME` / `enable NAME` | the key stops / starts working at once; the others are untouched |
+| `rotate NAME` | a new key for NAME, the old one stops working |
+| `limit NAME N` | at most N requests at once for NAME (0 = no limit); past it the server waits 2 s, then answers 429, which Claude Code retries |
+| `list` / `usage [--days D]` | the users; requests, tokens (and how many were actually read rather than cached) and busy time per user |
+
+![The monitor with a team: each agent row names its user](docs/img/tui_team.png)
+
+- A user key reaches the model APIs only (messages, chat/completions, responses, token counts, the model list);
+  the controls (`/load`, `/unload`, `/v1/vram`, pricing, sleep) and the statistics (`/metrics`, `/slots`,
+  `/v1/status`) need the admin key: 403 otherwise. The monitor takes the admin key from `ENGINE_API_KEY`.
 - Five sessions run at once, each with its own up-to-512K conversation; a sixth waits for a free slot. Later turns
   reuse the cached conversation (95-99% of each Claude Code request in our runs), so they start fast.
-- Traffic is plain HTTP; Tailscale encrypts it between machines. Do not expose the port beyond the tailnet.
+- Bound to the tailnet address, the server is not reachable from the LAN or from `127.0.0.1`. Traffic is plain HTTP;
+  Tailscale encrypts it between machines. Do not expose the port beyond the tailnet.
+- One shared key still works: `--api-key-file` alone, without `--users-file`.
 - The model is Qwen4-35B-A3B: Claude Code's tools work, the coding is at that model's level.
 
 **Tested** (`tools/cc_test/cc_test.sh`, real `claude -p` sessions, GPU 0, 2026-12-13):
@@ -169,6 +189,8 @@ CLAUDE_CODE_MAX_CONTEXT_TOKENS=524288 claude
 | fix 3 bugs in a small package until its tests pass | 5 | 5/5 all tests pass, tests untouched | 8-11 s |
 | same, through the tailnet name | 5 | 5/5 | 9-11 s |
 | read 29 source files in full (~150K tokens, ~200K context each, ~1M on the card), count each file's functions | 5 | 5/5 counts exact; 1 wrote its answer to the wrong folder | 65-91 s |
+| fix, 5 team users with their own keys (limit 2 each) | 5 | 5/5 | 7.9-11.9 s |
+| read and count (30 files), 5 team users | 5 | 5/5 counts exact | 61-73 s |
 
 Details and transcripts: [docs/RESULTS.md](docs/RESULTS.md#claude-code-end-to-end), `results/claude-code/`.
 The non-interactive `claude -p` uses the same API as the interactive app; the interactive screen itself was not

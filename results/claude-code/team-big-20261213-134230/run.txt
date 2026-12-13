@@ -1,0 +1,6 @@
+mode big, 5 sessions at once, wall 72 s, server http://<host>
+session 1: exit 0, 60.7 s, 33 turns, 32 tool calls, success, 30/30 files exact, total abs error 0
+session 2: exit 0, 61.1 s, 33 turns, 32 tool calls, success, 30/30 files exact, total abs error 0
+session 3: exit 0, 72.8 s, 33 turns, 32 tool calls, success, 30/30 files exact, total abs error 0
+session 4: exit 0, 68.1 s, 34 turns, 33 tool calls, success, 30/30 files exact, total abs error 0
+session 5: exit 0, 70.7 s, 33 turns, 32 tool calls, success, 30/30 files exact, total abs error 0

@@ -695,6 +695,9 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--api-key-file", default="", metavar="FILE",
                     help="read that key from the first line of FILE, which keeps it out of the process list; command "
                          "line only")
+    ap.add_argument("--users-file", default="", metavar="FILE",
+                    help="team users, one API key each (tools/keys.py makes and revokes them; re-read on change): a "
+                         "user key reaches the model APIs only, --api-key stays the admin key; command line only")
     ap.add_argument("--allowed-host", action="append", default=[], metavar="NAME",
                     help="also answer to this Host name (repeatable; \"*\" turns the check off)")
     ap.add_argument("--cors-origin", action="append", default=[], metavar="ORIGIN",

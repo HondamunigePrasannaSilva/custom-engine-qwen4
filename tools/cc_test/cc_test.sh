@@ -3,7 +3,8 @@
 #   tools/cc_test/cc_test.sh fix N     # fix 3 bugs in a small package until its 4 tests pass
 #   tools/cc_test/cc_test.sh big N     # read ~150K tokens of source (29 files of serve/) in full, then count each file's
 #                                      # top-level functions exactly (graded against the real counts)
-# Environment: BASE_URL (default http://127.0.0.1:8002), KEY_FILE (the server's --api-key-file; required),
+# Environment: BASE_URL (default http://127.0.0.1:8002), KEY_FILE (required: one key per line, or tools/keys.py's
+# "name: key" lines; session i uses line i, cycling - the server's --api-key-file, or one team user each),
 # WORK (scratch, default /tmp/cc-test-$USER; must be outside ~/.claude, where Claude Code refuses edits), LABEL.
 # Each session runs with an empty environment and its own CLAUDE_CONFIG_DIR, so your own Claude Code settings,
 # login, hooks and history are neither used nor touched; tools are limited to file tools (+ the test script for fix).
@@ -49,6 +50,11 @@ else
   TOOLS=(Read Write Glob); TURNS=120; LIMIT=1800
 fi
 
+key_for() {   # key_for I: line I of KEY_FILE (cycling), without a "name: " prefix
+  local n; n=$(grep -c . "$KEY_FILE")
+  grep . "$KEY_FILE" | sed -n "$(( ($1 - 1) % n + 1 ))p" | sed 's/^[^ ]*: //'
+}
+
 session() {   # session I: one Claude Code run on its own copy; prints one summary line
   local i=$1 dir="$WORK/run-$MODE-$1" cfg="$WORK/config-$MODE-$1" t0 t1 rc grade
   rm -rf "$dir" "$cfg"; cp -r "$TPL" "$dir"; mkdir -p "$cfg"
@@ -56,7 +62,7 @@ session() {   # session I: one Claude Code run on its own copy; prints one summa
   set +e
   (cd "$dir" && env -i PATH="$PATH" HOME="$HOME" TERM=dumb \
      CLAUDE_CONFIG_DIR="$cfg" CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 \
-     ANTHROPIC_BASE_URL="$BASE_URL" ANTHROPIC_AUTH_TOKEN="$(cat "$KEY_FILE")" \
+     ANTHROPIC_BASE_URL="$BASE_URL" ANTHROPIC_AUTH_TOKEN="$(key_for "$i")" \
      ANTHROPIC_MODEL=qwen4 ANTHROPIC_SMALL_FAST_MODEL=qwen4 CLAUDE_CODE_MAX_CONTEXT_TOKENS=524288 \
      timeout "$LIMIT" claude -p "$PROMPT" --allowedTools "${TOOLS[@]}" --max-turns "$TURNS" \
        --output-format stream-json --verbose < /dev/null > "$dir.jsonl" 2> "$dir.err")

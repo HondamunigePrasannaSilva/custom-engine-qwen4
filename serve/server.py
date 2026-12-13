@@ -625,12 +625,19 @@ def main() -> int:
                           Path(m.model).name if m.model else "basalt",
                           int(flag_value(cli_engine, "--max-context") or flag_value(file_engine, "--max-context") or 0))
                          for m, _, file_engine, cli_engine in settings])
+    if a.users_file:
+        from serve import users as team_users
+        try:
+            shared.users = team_users.ACTIVE = team_users.Users(a.users_file)
+        except ValueError as e:
+            print(f"[server] error: {e}", file=sys.stderr)
+            return 2
     router = Router([], shared=shared, registry=registry)
     httpd = serve(router, host=a.host, port=a.port)
     here = url_host(a.host)
     # the one place the addresses and the APIs are printed: the server listens before the models are checked
     print(tagged("ready", f"http://{here}:{a.port}/v1  openai+anthropic  stats http://{here}:{a.port}/"
-                 + (" api-key=on" if shared.api_key else "")), flush=True)
+                 + (" api-key=on" if shared.api_key else "") + (" users=on" if shared.users else "")), flush=True)
     if a.host not in LOOPBACK_NAMES:
         # reachable from other devices: print the addresses
         ips = lan_addresses()
@@ -638,7 +645,7 @@ def main() -> int:
             print(tagged("network", f"http://{url_host(ip)}:{a.port}/v1"), flush=True)
         if not ips:
             print(tagged("network", f"port={a.port}"), flush=True)
-        if exposed_without_key(a.host, shared.api_key):
+        if exposed_without_key(a.host, shared.api_key) and shared.users is None:
             print(tagged("warning", "no api key, open to the network (--api-key KEY)"), flush=True)
 
     def announcer(s: Service, m):

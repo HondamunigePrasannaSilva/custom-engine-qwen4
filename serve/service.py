@@ -21,6 +21,7 @@ from serve.frontend import (LITERAL_TAGS, ChatTemplate, Event, effort_kwargs, en
 from serve.util import vram
 from serve.util.logbuf import LogBuffer
 from serve.security import LOOPBACK_NAMES
+from serve import users as team_users
 from serve.util.lazy import Lazy
 from serve.models import Dialect, dialect_for
 from serve.prompt import CTX_SLACK, REPLY_KEY, PromptText, overflow_error, room_error
@@ -241,6 +242,7 @@ class Service:
         self.stopping = threading.Event()               # set at shutdown: nothing starts the engine again
         self.embeddings = threading.local()           # this request's image embeddings file
         self.api_key = ""                              # when set, /v1/* requires it
+        self.users = None                              # serve.users.Users with --users-file (see Shared)
         self.image_sources = ImageSources()             # --image-url-host and --image-dir; remote, as is any default
         self.images_lock = threading.Lock()
         self.images_waiting = 0                         # bytes of read images waiting for their turn to encode
@@ -1134,7 +1136,7 @@ class Service:
                    "prefill_done": 0, "reused": None, "ttft_s": None, "draft_len": None,
                    "ctx_used": held.get("ctx", 0), "drafts_offered": held.get("offered"),
                    "drafts_accepted": held.get("accepted"),       # draft counts are the slot's last finished request's
-                   "started": None, "path": None, "prompt_ms": None,
+                   "started": None, "path": None, "prompt_ms": None, "user": None,
                    # the engine's own figures of the slot's current or last request (STATS)
                    **cons}
             if view:
@@ -1147,7 +1149,7 @@ class Service:
                 # the finished passes' windows (the engine's own) and the run in progress (counted from its BT lines)
                 windows = (st.get("windows") or 0) + (st.get("run_windows") or 0)
                 win_tokens = (st.get("window_tokens") or 0) + (st.get("run_tokens") or 0)
-                row.update(state="decoding" if decoding else "prefill", api=st.get("api"), model=st.get("model"),
+                row.update(state="decoding" if decoding else "prefill", api=st.get("api"), model=st.get("model"), user=st.get("user"),
                            tok_s=round(self._rate_of(st, rate), 1), generated=gen, max_tokens=st.get("max_tokens"),
                            prompt_tokens=prompt, prefill_done=done, ctx_used=prompt + gen, reused=st.get("reused"),
                            ttft_s=round(st["first_token"] - st["started"], 2) if decoding and st.get("started")
@@ -1853,7 +1855,8 @@ class Service:
                                   window_tokens=None,
                                   max_tokens=max_new, slot=None, reused=None, thread=threading.get_ident(),
                                   api="anthropic" if path == "/v1/messages" else "openai",
-                                  model=getattr(self.request_ctx, "model", None) or self.model)
+                                  model=getattr(self.request_ctx, "model", None) or self.model,
+                                  user=getattr(live, "user", None))
                         if par:
                             self.live_reqs[id(st)] = (st, rate)
                             self.status.update(st)
@@ -2365,7 +2368,7 @@ class Service:
                             dl = window_tokens / windows if windows else None
                             self.history.append({
                                 **({"gpu": self.pool_gpu} if self.pool_gpu is not None else {}),
-                                "id": f"r_{account.requests_done:04d}", "path": path, "slot": self._slot_of(st),
+                                "id": f"r_{account.requests_done:04d}", "path": path, "slot": self._slot_of(st), "user": st.get("user"),
                                 "time": started, "duration_s": round(now_done - started, 1), "finish": finish,
                                 "prompt_tokens": seen, "reused": last.get("reused"), "output_tokens": n,
                                 "prompt_ms": last.get("prompt_ms"),
@@ -2377,6 +2380,7 @@ class Service:
                                 "ttft_s": round(ttft, 2) if ttft is not None else None,
                                 "draft_len": round(dl, 2) if dl is not None else None})
                             self._note_best(self.history[-1])
+                            team_users.record(self.history[-1])
                             fresh = getattr(self.engine, "last", None)
                             if fresh is not None and fresh is not before:      # a DONE line arrived for this request
                                 timings = request_timings(seen, n, last, windows=windows, window_tokens=window_tokens)
@@ -2502,7 +2506,7 @@ class Service:
                         st.update(busy=True, phase="reading the prompt", prompt_tokens=len(ids), generated=0,
                                   started=time.time(), first_token=None, tool=None, tail="", max_tokens=max_new,
                                   slot=None, reused=None, thread=threading.get_ident(), api="completions",
-                                  model=self.model)
+                                  model=self.model, user=getattr(live, "user", None))
                         if par:
                             self.live_reqs[id(st)] = (st, rate)
                             self.status.update(st)
@@ -2639,7 +2643,7 @@ class Service:
                             dl = window_tokens / windows if windows else None
                             self.history.append({
                                 **({"gpu": self.pool_gpu} if self.pool_gpu is not None else {}),
-                                "id": f"r_{account.requests_done:04d}", "path": path, "slot": self._slot_of(st),
+                                "id": f"r_{account.requests_done:04d}", "path": path, "slot": self._slot_of(st), "user": st.get("user"),
                                 "time": started, "duration_s": round(time.time() - started, 1), "finish": finish,
                                 "prompt_tokens": seen, "reused": last.get("reused"), "output_tokens": n,
                                 "prompt_ms": last.get("prompt_ms"),
@@ -2651,6 +2655,7 @@ class Service:
                                 "ttft_s": round(ttft, 2) if ttft is not None else None,
                                 "draft_len": round(dl, 2) if dl is not None else None})
                             self._note_best(self.history[-1])
+                            team_users.record(self.history[-1])
                             fresh = getattr(self.engine, "last", None)
                             if fresh is not None and fresh is not before:
                                 timings = request_timings(seen, n, last, windows=windows, window_tokens=window_tokens)

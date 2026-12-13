@@ -241,7 +241,9 @@ def _agents(slots: list | None, history: dict) -> list[dict]:
             continue
         h = hist[i] if i < len(hist) and isinstance(hist[i], list) else []
         prompt, read = _num(r.get("prompt_tokens")), _num(r.get("prefill_done"))
-        out.append({"id": i + 1, "state": str(r.get("state") or "idle"), "ctx": _num(r.get("ctx_used")),
+        user = r.get("user") if isinstance(r.get("user"), str) else None
+        out.append({"id": i + 1, "user": "".join(c for c in user if c.isprintable())[:10] if user else None,
+                    "state": str(r.get("state") or "idle"), "ctx": _num(r.get("ctx_used")),
                     "out": _num(r.get("generated")), "tok_s": _num(r.get("tok_s")), "hist": [_num(v) for v in h],
                     "read": (read / prompt) if prompt and read is not None else None})
     return out
@@ -262,13 +264,16 @@ def _agents_block(agents: list[dict], width: int, glyphs: str, accent: str, blue
     head.append(summary + (f" {dot} {total:,.0f} tok/s together" if total else ""), style="dim")
     lines = [head]
     hi = max([300.0] + [a["tok_s"] or 0.0 for a in agents])
-    spark_w, fixed = 16, 3 + 11 + 8 + 14 + 2 + 12
+    named = any(a.get("user") for a in agents)                # team users (--users-file): each row says whose it is
+    spark_w, fixed = 16, 3 + (11 if named else 0) + 11 + 8 + 14 + 2 + 12
     bar_w = max(8, width - fixed - spark_w)
     for a in agents:
         t = Text(no_wrap=True, overflow="crop")
         st = {"decoding": "decoding", "prefill": "reading", "idle": "idle"}.get(a["state"], a["state"])
         colour = accent if st == "decoding" else blue if st == "reading" else GREY
         t.append(f"{a['id']:>2} ", style="bold")
+        if named:
+            t.append(f"{a.get('user') or '':<10} ", style="bold" if st != "idle" else "dim")
         t.append(("● " if glyphs != "ascii" else "* ") + f"{st:<9}", style=colour)
         t.append(f"{k(a['ctx']):>6}  " if a["ctx"] else f"{'--':>6}  ", style="default" if a["ctx"] else "dim")
         if st == "reading":

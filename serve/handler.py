@@ -36,6 +36,7 @@ from serve.api.responses import ResponsesError
 from serve.prompt import CTX_SLACK, PromptText, primed
 from serve.security import host_allowed, host_names_for, key_matches, origin_allowed, peer_of, remote_reason
 from serve.live import AnswerNowRefused
+from serve.users import UserBusy, user_path_allowed
 from serve.monitor import clear as clear_monitor, gather
 from serve.router import POOL_PREFIX_CHARS, Router
 from serve.startup import RETRY_AFTER_S
@@ -198,16 +199,22 @@ def make_handler(target: Service | Router):
             super().end_headers()
 
         def _open_live(self, rid: str, req: dict) -> None:
-            """Register this request under its response id (and the client's x-client-request-id) for answer now."""
+            """Register this request under its response id (and the client's x-client-request-id) for answer now.
+            A team user's request first takes one of that user's in-flight places (UserBusy -> 429 past the limit)."""
+            user = getattr(self, "user", None)
+            if user and shared.users is not None:
+                shared.users.acquire(user)
+                self.user_held = user
             client = (self.headers.get("x-client-request-id") or "").strip()[:256] or None
             self.live = router.live.open(rid, self._session_id(req), client)
+            self.live.user = user
 
         def parse_request(self):
             """Without an API key, check the Host header (DNS-rebinding protection); a key makes the check moot."""
             if not super().parse_request():
                 return False
             host = self.headers.get("Host")
-            if shared.api_key or host_allowed(host, shared.host_names, "*" in shared.allowed_hosts):
+            if shared.api_key or shared.users is not None or host_allowed(host, shared.host_names, "*" in shared.allowed_hosts):
                 return True
             print(f"[server] error: refused Host {host!r} from {self.client_address[0]} "
                   f"(--api-key KEY, or --allowed-host)",
@@ -490,12 +497,22 @@ def make_handler(target: Service | Router):
             return str(e) if router.stopping else f"{e}; the next request restarts it"
 
         def _authorized(self) -> bool:
-            if not shared.api_key:
+            """The admin key (--api-key) reaches everything; a team user's key (--users-file) the model APIs only."""
+            self.user = None
+            if not shared.api_key and shared.users is None:
                 return True
             auth = self.headers.get("Authorization", "")
             given = auth[7:].strip() if auth.lower().startswith("bearer ") else self.headers.get("x-api-key", "")
-            if key_matches(given, shared.api_key):
+            if shared.api_key and key_matches(given, shared.api_key):
                 return True
+            name = shared.users.who(given) if shared.users is not None and given else None
+            if name is not None:
+                if user_path_allowed(self.command, request_path(self.path)):
+                    self.user = name
+                    return True
+                self._json(403, {"error": {"type": "permission_error",
+                                           "message": "this key may use the model APIs only; this needs the admin key"}})
+                return False
             self._json(401, {"error": {"type": "authentication_error", "message": "missing or wrong API key"}})
             return False
 
@@ -895,6 +912,9 @@ def make_handler(target: Service | Router):
                     self._json(400, {"error": {"type": "invalid_request_error", "message": str(e)}})
             except ModelBusy as e:
                 self._json(409, {"error": {"type": "model_busy", "message": str(e)}})
+            except UserBusy as e:                            # this user's own limit; Claude Code and the SDKs retry
+                self._json(429, {"type": "error", "error": {"type": "rate_limit_error", "message": str(e)}},
+                           headers={"Retry-After": "2"})
             except ServerStarting as e:
                 self._starting(e)
             except (GpuBusy, EngineStarting, ModelUnavailable) as e:
@@ -918,6 +938,9 @@ def make_handler(target: Service | Router):
                 self.watch_done.set()
             if self.live is not None:
                 router.live.close(self.live)
+            if getattr(self, "user_held", None) and shared.users is not None:
+                shared.users.release(self.user_held)
+                self.user_held = None
 
         def _props(self):
             name = parse_qs(urlsplit(self.path).query).get("model", [None])[0]

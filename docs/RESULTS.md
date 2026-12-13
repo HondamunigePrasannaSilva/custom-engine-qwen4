@@ -193,6 +193,15 @@ Server-side, from `/metrics` during the big runs: prompts of 192K-204K tokens wi
 conversation cache; long replies (1.7K-10K tokens) at 147-364 tok/s per agent with five agents working (the
 duration includes reading the new part of the prompt), a single agent ~610 tok/s. No errors in the server log.
 
+**Team keys** (`--users-file`, `tools/keys.py`; same tests, 5 users alice..erin with `--max-running 2` each,
+admin key separate; `results/claude-code/team-*-20261213-*`): fix 5/5 in 7.9-11.9 s (one shared key before:
+8.3-10.6 s), read-and-count 5/5 exact in 61-73 s (shared key before: 70-91 s; the corpus is 30 files now, since
+`serve/users.py` joined it). No 429s: Claude Code never had more than 2 requests of one user in flight. Then, with
+the server running: `revoke bob` made bob's key 401 at once while alice's kept 200; `enable bob` restored it; bob's
+key got 403 on `/metrics` and `/unload`, the admin key 200; `usage` listed each user's requests, prompt tokens,
+tokens actually read (~205K each: the rest came from the conversation cache), output tokens and busy time. Server
+tests: 1,824 passed (9 new in `serve/tests/test_users.py`).
+
 Found on the way (test setup, not the engine): Claude Code refuses edits under `~/.claude/` (scratch copies now
 live in `WORK`, default `/tmp/cc-test-$USER`); `--allowed-host` only matters without `--api-key` (with a key the
 Host check is off by design, since the key protects every request).
