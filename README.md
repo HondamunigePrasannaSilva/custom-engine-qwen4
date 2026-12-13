@@ -1,81 +1,147 @@
 # custom-engine-qwen4
 
-A CUDA inference engine for **Qwen4-35B-A3B** that serves several long-context agents at once from a single
-RTX 5090: each agent keeps its own conversation of up to 512K tokens, and the server speaks both the OpenAI and the
-Anthropic (`/v1/messages`) APIs, so coding agents such as Claude Code can use it directly.
+This is a CUDA inference server for **Qwen4-35B-A3B** that runs on a single RTX 5090. It holds up to five
+conversations at once, each up to 512K tokens long, and it speaks both the OpenAI and the Anthropic APIs. That last
+part means you can point Claude Code at it and use it as a local coding model for a small team.
 
-It is a **Qwen4-only extract of [Basalt](https://github.com/jesdga95/basalt)** (MIT, by Jesús Gulfo, itself a fork
-of [Strata](https://github.com/Niko1221/Strata)), taken at upstream commit `8803663` (2026-12-12), plus our own
-kernel work on long-context decoding. Only the code a Qwen4 build compiles, the server and converter code it
-imports, and the data files it reads were copied; see [What was extracted](#what-was-extracted).
+It started as a Qwen4-only extract of [Basalt](https://github.com/jesdga95/basalt) (MIT, by Jesús Gulfo, itself a
+fork of [Strata](https://github.com/Niko1221/Strata)) at commit `8803663`. We copied only what a Qwen4 build needs
+and then worked on the part that gets slow at long context: the sparse-attention indexer. We also added per-person
+API keys so it can be shared. Everything below was measured on one card.
 
-- **Model:** Qwen4-35B-A3B (mixture of experts, 3B active), NVFP4 weights, NVFP4 KV cache.
-- **Long context:** QSA sparse attention picks the 2,048 most relevant 4-token blocks per step, so decode cost grows
-  slowly with context; KV beyond a chosen number of cells per agent lives in pinned RAM.
-- **Many agents:** continuous batching of up to 5 sequences, speculative decoding (MTP drafts), conversation cache.
-- **One card:** everything measured here runs on GPU 0 alone.
+![Five agents at ~500K context each, in the terminal monitor](docs/img/tui_overview.png)
 
-![Five agents decoding at ~500K context each, live in the terminal monitor](docs/img/tui_overview.png)
+*Five agents decoding at once, each holding about 500K tokens of context: 178-265 tok/s each and 1,080 tok/s in
+total, with the card at 99% and 477 W.*
 
-*The terminal monitor (`monitor/monitor.py`) while 5 agents decode at once, each holding ~500K tokens of context:
-178-265 tok/s per agent, 1,080 tok/s together, the RTX 5090 at 99% and 477 W.*
+## How it works
 
-## Results
+![Architecture of the server](docs/img/architecture.svg)
 
-One RTX 5090 (GPU 0 only), the same client and prompts for every engine: 5 agents at once, each with its own
-context of 32K to 512K tokens, 2,048 tokens out. Compared: Basalt 8803663 run with the same flags as ours, vLLM
-(its qwen4 image, NVFP4) and Strata 0.2.29. **Ours in dark green.**
+There are two processes. The Python server (`serve/`) handles HTTP. It checks the caller's key, turns Anthropic or
+OpenAI requests into token ids, and gives each conversation one of five slots. It also keeps finished conversations
+cached, so the next turn of a Claude Code session only reads the new part. The C++/CUDA engine (`bin/basalt`) runs
+the model. The weights and the experts in use stay on the card. Each agent keeps its first 256K tokens of KV cache
+in VRAM, and anything beyond that sits in pinned host RAM and is streamed in when needed. A small drafter (DFlash 2)
+guesses several tokens ahead and the model checks them in one pass. Green marks the two parts we changed.
 
-![Tokens per agent vs context](docs/img/sweep_decode.png)
+![One decode step](docs/img/decode_step.svg)
 
-![Slowest agent vs context](docs/img/sweep_decode_slowest.png)
+Most of the model's layers are gated DeltaNet, with a fixed-size state that does not grow with context. The other
+ten layers use QSA sparse attention: they score every 4-token block of the context, keep the best 2,048 blocks and
+attend over only those. So attention itself stays cheap, but the scoring has to read every agent's whole index on
+every step. At 5 × 512K that scoring was the largest cost that grew with context, which is why we started there.
 
-- **512K (the full window):** ours 150 tok/s per agent, Basalt 134 in this sweep; with the latest kernel change
-  (C3, below) ours is at 174.
-- **32K-256K:** ours and Basalt are close. The one sweep run at 256K had ours lower (171 vs 185); three repeats
-  gave ours 239 / 199 / 200 and Basalt 221 / 201 / 182, so that gap is run-to-run noise.
-- **vLLM** keeps up to 64K (117 tok/s at 32K) but has room for only 313K tokens of history in total on one card:
-  from 128K it serves agents in turns, and the waiting counts. It cannot hold one 512K context.
-- **Strata** runs 15 tok/s per agent at 32K and falls from there (about 1 tok/s at 468K).
+## Experiments
 
-![Cold start vs context](docs/img/sweep_cold_start.png)
+### Setup
 
-Reading five fresh prompts: ours and Basalt share the prefill path (91 s for five 510K prompts); vLLM 1.2-2x
-slower where it fits; Strata 13-31x slower.
+| | |
+|---|---|
+| Hardware | one RTX 5090 32 GB (GPU 0 of two; the second card was not used), Threadripper 7960X, 123 GB RAM, PCIe 5.0 x16 |
+| Model | Qwen4-35B-A3B, Basalt's calibrated NVFP4 pack (`fde27ca`), NVFP4 KV cache |
+| Our flags | `--kv nvfp4 --max-context 524288 --max-running 5 --ple-io ram --kv-resident 262144` |
+| Compared with | Basalt `8803663` with the **same pack and flags**; vLLM (`vllm/vllm-openai:qwen4`, NVFP4, fp8 KV); Strata 0.2.29 (its own pack) |
+| Workload | 5 agents at once, each with its own prompt (no shared prefix), 2,048 tokens out; synthetic text |
+| Metric | **tokens per agent** = all output tokens / wall time / 5. Waiting counts, so an engine that serves agents in turns is not flattered. We also report the slowest agent. |
 
-![Decode speed per agent at 1K, 468K and 510K](docs/img/decode_per_agent.png)
+Each engine ran one pass of the sweep. Between repeated runs of the same engine we see about 5% spread, and up to
+10% at 512K. So we don't read anything into differences smaller than that. Raw files are in [results/](results/),
+the scripts in [Reproduce](docs/RESULTS.md#reproduce), and the full tables in [docs/RESULTS.md](docs/RESULTS.md).
 
-### Engine changes
+### 1. Decode speed as context grows
 
-The largest context-dependent cost of a decode step at 512K is the sparse-attention indexer scoring every 4-token
-block of every agent's context. Our changes so far rewrite that kernel:
+![Figure 1](docs/img/sweep_decode.png)
 
-![QSA indexer block scores kernel](docs/img/indexer_scores_kernel.png)
+**Figure 1.** Tokens per agent (a) and for the slowest agent (b), five agents at 32K-512K context each.
 
-- **C1, C2:** many dot products reduced in one transposed butterfly; output bit for bit Basalt's (a pinned hash
-  test checks it).
-- **C3:** the indexer's keys stored in BF16 instead of FP32 (half the bytes read, ~1.6 GB less VRAM at 5 x 512K),
-  and one GPU lane per key block. Scores are checked against a double-precision reference.
+| context | Strata | vLLM | Basalt, same flags | ours (C2) |
+|---|---:|---:|---:|---:|
+| 32K | 15 | 117 | 263 | 260 |
+| 128K | 3 | 33 | 214 | 234 |
+| 256K | 1 | 14 | 185 | 171 |
+| 512K | not run | does not fit | 134 | **150** |
 
-Every change is measured before and after with the same scenarios, flags and GPU. C3:
+Up to 256K, ours and Basalt are within noise of each other, which is expected because they share most of the code.
+The 256K point looks like a loss for us, but three repeats gave 239 / 199 / 200 for ours and 221 / 201 / 182 for
+Basalt. The difference shows up at 512K, where the indexer dominates. This sweep used the C2 kernel, and with C3
+(Experiment 3) ours reaches 174 there.
 
-![C3 before vs after](docs/img/c3_before_after.png)
+vLLM is competitive at 32K but has room for only 313K tokens of KV in total on one card. From 128K on it serves
+agents in turns, and it cannot hold even a single 512K context. Strata starts at 15 tok/s and drops to about 1.
 
-- **512K: 145 -> 174 tok/s per agent (+20%)**; 32K +7%, 128K +4%, 256K within noise. Kernel: 272 -> 135 us a layer.
-- **Quality:** the same fixed text (32K-508K contexts, 2,047 scored tokens each) through both builds. Next-token loss
-  is unchanged within noise at every length; the top token is the same 96.6-98.7% of the time.
+### 2. Cold start
 
-![C3 quality](docs/img/c3_quality.png)
+![Figure 2](docs/img/sweep_cold_start.png)
 
-Numbers, setup, caveats and how to reproduce: **[docs/RESULTS.md](docs/RESULTS.md)**; raw data in
-[results/](results/); the plots are generated from it by `tools/plot_results.py`. Plan: [docs/PLAN.md](docs/PLAN.md).
+**Figure 2.** Time until the last of five fresh prompts gets its first token (log scale).
 
-## Why Basalt as the starting point
+Ours and Basalt share the prefill path, so they overlap: 5.4 s at 32K and 91 s for five 512K prompts. vLLM is 1.2-2x
+slower where it fits, and Strata 12-31x slower. In real use this cost is paid once per conversation. Later turns
+reuse the cache (see Experiment 4).
 
-Basalt already runs Qwen4-35B-A3B on an RTX 5090: NVFP4 experts, int8/NVFP4 KV to 1M
-context, continuous batching (`--max-running`), MTP and DFlash 2 drafting, two-GPU modes,
-and an OpenAI + Anthropic (`/v1/messages`) server. Starting from it instead of writing kernels from scratch gave
-a working long-context server on day one; the work here is making it faster for this one workload.
+### 3. One kernel change, measured before and after (C3)
+
+The indexer used to store its pooled keys in FP32 and read them with a reduction tree. In C3 we store them in BF16,
+which halves the bytes read and saves about 1.6 GB of VRAM at 5 × 512K. Each GPU lane now owns one key block and
+reads its 256-byte row once for up to four query rows. C1 and C2 were earlier rewrites of the same kernel that give
+bit-identical scores.
+
+![Figure 3](docs/img/indexer_scores_kernel.png)
+
+**Figure 3.** Time of the indexer kernel for one layer, 5 agents × 510K (micro-benchmark, same inputs).
+
+![Figure 4](docs/img/c3_before_after.png)
+
+**Figure 4.** Serving speed before and after C3, same scenarios, flags and GPU. Bars are means, dots single runs.
+
+At 512K the kernel went from 272 to 135 µs per layer, and serving from 145 to 174 tok/s per agent (+21%). At
+shorter contexts the indexer is a smaller share of the step, so the gain shrinks: +6% at 32K, and +2% at 256K,
+which is within noise.
+
+Lower precision could cost quality, so we checked. We ran the same fixed text through both builds at 32K-508K and
+compared the next-token loss on 2,047 scored tokens per context:
+
+![Figure 5](docs/img/c3_quality.png)
+
+**Figure 5.** Change in next-token loss, BF16 keys minus FP32 keys, with 95% intervals. Below zero means BF16 did
+better.
+
+At four of five lengths the interval includes zero. At 256K BF16 came out slightly *better* (−0.011 nats), which we
+read as noise in which blocks get picked rather than a real gain. The top-1 token matched 96.6-98.7% of the time. A
+handful of mismatches is normal when blocks near the top-k cutoff trade places. We found no sign of a quality loss.
+
+### 4. Claude Code end to end
+
+Throughput numbers don't show whether real agents work, so we ran the real thing. `tools/cc_test/cc_test.sh` starts
+N `claude -p` sessions at once against the server, each in its own copy of a project, and checks the result
+afterwards.
+
+| task | at once | result | time per session |
+|---|---:|---|---|
+| fix 3 bugs in a small package until its tests pass | 5 | 5/5 pass, tests untouched | 8-11 s |
+| same, over the tailnet | 5 | 5/5 | 9-11 s |
+| read 29 source files (~200K context each), count each file's functions | 5 | 5/5 exact; one wrote its answer to the wrong folder | 65-91 s |
+| bug fix, five users with their own keys | 5 | 5/5 | 8-12 s |
+| read and count (30 files), five users | 5 | 5/5 exact | 61-73 s |
+
+Prefix reuse was 79-99% per request, so after the first turn a session only reads what is new. While all five were
+working, long replies ran at 147-364 tok/s per agent. This tests the API that the interactive app also uses, not
+the interactive screen itself. Transcripts are in `results/claude-code/`.
+
+### Limitations
+
+- One run per point in the sweep. Differences under ~5% (10% at 512K) are not established.
+- The prompts are synthetic. Draft acceptance on real agent traffic may differ (we saw 59-69%).
+- Strata runs different weights, so it is a system comparison, not a kernel comparison. vLLM ran its own NVFP4
+  checkpoint.
+- The quality check covers C3 only. C1 and C2 are bit-identical by construction, which a pinned hash test checks.
+
+## Why start from Basalt
+
+Basalt already ran this model on this card: NVFP4 experts, long-context KV, continuous batching, speculative
+decoding and both APIs. Starting there gave us a working server on day one, so the time could go into the
+long-context path instead of rebuilding the basics.
 
 ## Requirements
 
@@ -135,10 +201,10 @@ CUDA_VISIBLE_DEVICES=0 bin/basalt serve ../models/Qwen4-35B-A3B-Basalt/Qwen4-35B
 Model on the card (19 GiB), the n-gram table in RAM (10.7 GiB), each agent's KV past 262,144 cells in pinned RAM.
 Configuration reference: [docs/configuration/](docs/configuration/index.md), [docs/running.md](docs/running.md).
 
-## Use it from Claude Code (this PC or a whole tailnet)
+## Sharing it with a team (Claude Code over Tailscale)
 
-The server speaks the Anthropic API (`/v1/messages`), so Claude Code can use it as its model. For a team on the
-same Tailscale network, each person gets their own API key, like an Anthropic console for the office:
+The server speaks the Anthropic Messages API, so Claude Code can use it as its model. On a Tailscale network the
+whole office can share the card. Everyone gets their own key, which you can limit or revoke without restarting:
 
 ```bash
 # once, as admin: your own admin key, then one key per person (printed once; only a hash is kept)
@@ -180,21 +246,9 @@ Managing the team, while the server runs (it re-reads the users file; no restart
 - Bound to the tailnet address, the server is not reachable from the LAN or from `127.0.0.1`. Traffic is plain HTTP;
   Tailscale encrypts it between machines. Do not expose the port beyond the tailnet.
 - One shared key still works: `--api-key-file` alone, without `--users-file`.
-- The model is Qwen4-35B-A3B: Claude Code's tools work, the coding is at that model's level.
+- The model is Qwen4-35B-A3B. Claude Code's tools all work, but the coding is at that model's level.
 
-**Tested** (`tools/cc_test/cc_test.sh`, real `claude -p` sessions, GPU 0, 2026-12-13):
-
-| test | sessions at once | result | time per session |
-|---|---|---|---|
-| fix 3 bugs in a small package until its tests pass | 5 | 5/5 all tests pass, tests untouched | 8-11 s |
-| same, through the tailnet name | 5 | 5/5 | 9-11 s |
-| read 29 source files in full (~150K tokens, ~200K context each, ~1M on the card), count each file's functions | 5 | 5/5 counts exact; 1 wrote its answer to the wrong folder | 65-91 s |
-| fix, 5 team users with their own keys (limit 2 each) | 5 | 5/5 | 7.9-11.9 s |
-| read and count (30 files), 5 team users | 5 | 5/5 counts exact | 61-73 s |
-
-Details and transcripts: [docs/RESULTS.md](docs/RESULTS.md#claude-code-end-to-end), `results/claude-code/`.
-The non-interactive `claude -p` uses the same API as the interactive app; the interactive screen itself was not
-part of the test.
+How this was tested is in [Experiment 4](#4-claude-code-end-to-end).
 
 ## Statistics in the terminal
 
@@ -214,7 +268,7 @@ agent's state, context, speed bar, speed sparkline and tokens out), serving, req
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest serve/tests -n auto                       # server: 1815 passed
+.venv/bin/python -m pytest serve/tests -n auto                       # server: 1824 passed
 (cd tools/convert && ../../.venv/bin/python -m unittest discover -p "test_*.py")   # converter: 282 OK
 (cd tools/migrations && ../../.venv/bin/python -m unittest discover -p "test_*.py")
 ctest --test-dir build -L cpu -j 24 && ctest --test-dir build -L gpu -j 1      # cpu 137/138, gpu 171/174
@@ -258,7 +312,10 @@ that needs two different models.
 - `tools/inventory.py` - load plan and tensor coverage from checkpoint metadata.
 - `monitor/monitor.py` - Strata's terminal monitor, adapted to this server (per-agent rows from `/slots`).
 - `scripts/suite_vllm.sh` - the same suite against vLLM (Docker, `vllm/vllm-openai:qwen4`) on GPU 0.
-- `tools/plot_results.py` - the README's plots from `results/` (`uv run --with matplotlib python tools/plot_results.py`).
+- `tools/plot_results.py` - the README's figures from `results/` (`uv run --with matplotlib python tools/plot_results.py`).
+- `tools/diagrams.py` - the two architecture diagrams, as SVG.
+- `tools/keys.py` - team API keys: add, revoke, rotate, limit, usage.
+- `tools/cc_test/cc_test.sh` - runs N Claude Code sessions against the server at once and checks their work.
 
 ## Licence
 

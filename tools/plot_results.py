@@ -3,7 +3,8 @@
 
   uv run --with matplotlib python tools/plot_results.py        # writes docs/img/*.png
 
-Ours is dark green; the engines it is compared with are gray, each bar named and valued on the plot itself.
+One style for every figure, the same as the diagrams (tools/diagrams.py): paper background, ink text, ours in dark
+green, the engines it is compared with in grays, every line and bar named on the plot itself rather than in a legend.
 Which result folder each bar reads is listed in RUNS below (the newest folder of each label is used).
 """
 import json
@@ -17,7 +18,14 @@ import matplotlib.pyplot as plt
 
 ROOT = Path(__file__).resolve().parents[1]
 RES, OUT = ROOT / "results", ROOT / "docs" / "img"
-OURS, OTHER, OTHER2, INK, MUTED, GRID = "darkgreen", "#9a9a9a", "#c4c4c4", "#1f1f1f", "#5c5c5c", "#e6e6e6"
+OURS, OTHER, OTHER2 = "#1d6b3a", "#6b7489", "#b3b9c6"
+PAPER, INK, MUTED, GRID = "#f5f5f5", "#2d3142", "#4f5d75", "#e1e3e8"
+plt.rcParams.update({
+    "font.family": "DejaVu Sans", "font.size": 9, "text.color": INK, "axes.labelcolor": MUTED,
+    "axes.edgecolor": MUTED, "axes.linewidth": 0.8, "xtick.color": MUTED, "ytick.color": MUTED,
+    "figure.facecolor": PAPER, "axes.facecolor": PAPER, "savefig.facecolor": PAPER,
+    "axes.titlesize": 11, "axes.titleweight": "bold", "axes.titlelocation": "left", "axes.titlepad": 10,
+})
 
 # label shown -> (suite label, or a fixed folder), colour. Order is the bars' order, top to bottom.
 RUNS = [
@@ -44,12 +52,11 @@ def load(label, scen):
     return None
 
 
-def style(ax):
+def style(ax, grid="x"):
     for s in ("top", "right", "left"):
         ax.spines[s].set_visible(False)
-    ax.spines["bottom"].set_color(MUTED)
-    ax.tick_params(colors=MUTED, labelsize=9, length=0)
-    ax.xaxis.grid(True, color=GRID, linewidth=0.8)
+    ax.tick_params(labelsize=9, length=0)
+    (ax.xaxis if grid == "x" else ax.yaxis).grid(True, color=GRID, linewidth=0.8)
     ax.set_axisbelow(True)
 
 
@@ -61,7 +68,7 @@ def hbars(ax, rows, unit, xmax, fmt="{:.0f}", note=None):
         if v is None:
             ax.text(xmax * 0.01, yi, extra or "not run", va="center", ha="left", fontsize=9, color=MUTED, style="italic")
             continue
-        ax.barh(yi, v, height=0.62, color=c, edgecolor="white", linewidth=2)
+        ax.barh(yi, v, height=0.62, color=c, edgecolor=PAPER, linewidth=2)
         ax.text(v + xmax * 0.012, yi, (f"{v:.1f}" if v < 10 else fmt.format(v)) + f" {unit}" + (f"  {extra}" if extra else ""), va="center",
                 ha="left", fontsize=9, color=INK, fontweight="bold" if c == OURS else "normal")
     ax.set_yticks(y, names, fontsize=9, color=INK)
@@ -91,7 +98,7 @@ def decode_plot():
     fig.suptitle("Decode speed per agent, 5 agents at once, one RTX 5090", x=0.01, ha="left", fontsize=12,
                  color=INK, fontweight="bold")
     fig.tight_layout()
-    fig.savefig(OUT / "decode_per_agent.png", dpi=160, facecolor="white")
+    fig.savefig(OUT / "decode_per_agent.png", dpi=160, facecolor=PAPER)
     plt.close(fig)
 
 
@@ -105,7 +112,7 @@ def cold_plot():
     hbars(ax, rows, "s", 1650, note="Cold start: 5 agents x 468K prompts, until the last agent's first token")
     ax.set_xlabel("seconds (lower is better)", fontsize=9, color=MUTED)
     fig.tight_layout()
-    fig.savefig(OUT / "cold_start.png", dpi=160, facecolor="white")
+    fig.savefig(OUT / "cold_start.png", dpi=160, facecolor=PAPER)
     plt.close(fig)
 
 
@@ -124,7 +131,7 @@ def kernel_plot():
     hbars(ax, rows, "us", 480, note="QSA indexer block scores, 5 agents x 510K, one layer")
     ax.set_xlabel("us per layer, 10 layers a step (lower is better); C1, C2 bit-identical, C3 BF16 keys", fontsize=9, color=MUTED)
     fig.tight_layout()
-    fig.savefig(OUT / "indexer_scores_kernel.png", dpi=160, facecolor="white")
+    fig.savefig(OUT / "indexer_scores_kernel.png", dpi=160, facecolor=PAPER)
     plt.close(fig)
 
 
@@ -132,8 +139,8 @@ SWEEP = [32, 64, 128, 256, 512]
 # contexts an engine could not serve at all on one card (see results/suite/vllm-512k-does-not-fit/server.log)
 NOFIT = {"vllm": [512]}
 # every other engine: gray, told apart by shade, dash and marker, and named at the line's end
-GRAY_STYLE = {"strata": ("#b5b5b5", (0, (1, 2)), "s"), "basalt-8803663": ("#8c8c8c", (0, (5, 3)), "^"),
-              "basalt-8803663-kvres262k": ("#5f5f5f", "-", "D"), "vllm": ("#a3a3a3", (0, (6, 2, 1, 2)), "v")}
+GRAY_STYLE = {"strata": (OTHER2, (0, (1, 2)), "s"), "basalt-8803663": ("#8a93a6", (0, (5, 3)), "^"),
+              "basalt-8803663-kvres262k": (OTHER, "-", "D"), "vllm": ("#8a93a6", (0, (6, 2, 1, 2)), "v")}
 NOTRUN = {"strata": [512]}   # ~1 tok/s at 468K: hours per point
 
 
@@ -148,8 +155,8 @@ def sweep_points(label, key, read):
     return xs, ys
 
 
-def sweep_plot(fname, title, key, read, ylabel, logy=False):
-    fig, ax = plt.subplots(figsize=(9.6, 5.0))
+def sweep_axes(ax, title, key, read, ylabel, logy=False):
+    """One sweep panel: each engine a line over context, named at its right end. Returns footnotes."""
     if logy:
         ax.set_yscale("log")
     ends, notes = [], []
@@ -158,30 +165,30 @@ def sweep_plot(fname, title, key, read, ylabel, logy=False):
         if not xs:
             continue
         if c == OURS:
-            col, ls, mk, lw, z = OURS, "-", "o", 2.6, 3
+            col, ls, mk, lw, z = OURS, "-", "o", 2.4, 3
         else:
-            (col, ls, mk), lw, z = GRAY_STYLE[label], 1.6, 2
-        ax.plot(xs, ys, color=col, linestyle=ls, marker=mk, markersize=7, linewidth=lw, zorder=z,
-                markeredgecolor="white", markeredgewidth=1.2)
+            (col, ls, mk), lw, z = GRAY_STYLE[label], 1.5, 2
+        ax.plot(xs, ys, color=col, linestyle=ls, marker=mk, markersize=6.5, linewidth=lw, zorder=z,
+                markeredgecolor=PAPER, markeredgewidth=1.2)
         for k in NOFIT.get(label, []):
-            notes.append(f"{name} at {k}K: does not fit on one card")
+            notes.append(f"{SHORT.get(name, name)} at {k}K: does not fit on one card.")
         for k in NOTRUN.get(label, []):
-            notes.append(f"{name} at {k}K: not run (about 1 tok/s at 468K)")
-        ends.append([ys[-1], xs[-1], name, col])
-    # names at the right end, nudged apart so they never overlap
+            notes.append(f"{SHORT.get(name, name)} at {k}K: not run (about 1 tok/s at 468K).")
+        ends.append([ys[-1], xs[-1], SHORT.get(name, name), col])
     ends.sort()
     lo, hi = ax.get_ylim()
     if logy:
         import math
-        pos = [math.log10(e[0]) for e in ends]; gap = (math.log10(hi) - math.log10(lo)) * 0.06
+        pos = [math.log10(e[0]) for e in ends]; gap = (math.log10(hi) - math.log10(lo)) * 0.07
     else:
-        pos = [e[0] for e in ends]; gap = (hi - lo) * 0.06
+        lo = 0
+        pos = [e[0] for e in ends]; gap = (hi - lo) * 0.07
     for i in range(1, len(pos)):
         pos[i] = max(pos[i], pos[i - 1] + gap)
     for (v, x, name, col), py in zip(ends, pos):
-        yv = 10 ** py if logy else py
-        ax.annotate(name, (x, v), xytext=(x * 1.08, yv), fontsize=9, va="center", color=INK,
-                    fontweight="bold" if col == OURS else "normal", annotation_clip=False)
+        ax.annotate(name, (x, v), xytext=(x * 1.1, 10 ** py if logy else py), fontsize=9, va="center",
+                    color=OURS if col == OURS else INK, fontweight="bold" if col == OURS else "normal",
+                    annotation_clip=False)
     ax.set_xscale("log", base=2)
     ax.set_xticks(SWEEP, [f"{k}K" for k in SWEEP])
     ax.set_xlim(28, 512 * 1.05)
@@ -193,17 +200,29 @@ def sweep_plot(fname, title, key, read, ylabel, logy=False):
         ax.set_ylim(bottom=0)
     for sp in ("top", "right"):
         ax.spines[sp].set_visible(False)
-    for sp in ("left", "bottom"):
-        ax.spines[sp].set_color(MUTED)
-    ax.tick_params(colors=MUTED, labelsize=9)
+    ax.tick_params(labelsize=9, length=3)
     ax.yaxis.grid(True, color=GRID, linewidth=0.8); ax.set_axisbelow(True)
-    ax.set_xlabel("context per agent (5 agents at once)", fontsize=9, color=MUTED)
-    ax.set_ylabel(ylabel, fontsize=9, color=MUTED)
-    ax.set_title(title, loc="left", fontsize=11, color=INK, fontweight="bold", pad=10)
-    if notes:
-        fig.text(0.09, 0.015, "   ".join(notes), fontsize=8, color=MUTED, ha="left", va="bottom")
-    fig.subplots_adjust(right=0.70, left=0.09, top=0.88, bottom=0.17)
-    fig.savefig(OUT / fname, dpi=160, facecolor="white")
+    ax.set_xlabel("context per agent (5 agents at once)")
+    ax.set_ylabel(ylabel)
+    ax.set_title(title)
+    return notes
+
+
+SHORT = {"Basalt 8803663 (same flags as ours)": "Basalt, same flags", "vLLM (qwen4 image)": "vLLM",
+         "Strata 0.2.29": "Strata"}
+
+
+def sweep_figure(fname, panels, footer=""):
+    fig, axes = plt.subplots(1, len(panels), figsize=(6.2 * len(panels) + (1.4 if len(panels) == 1 else 0), 4.6), squeeze=False)
+    notes = []
+    for ax, panel in zip(axes[0], panels):
+        notes += [n for n in sweep_axes(ax, *panel) if n not in notes]
+    text = " ".join(notes + ([footer] if footer else []))
+    if text:
+        fig.text(0.015, 0.02, text, fontsize=8, color=MUTED, ha="left", va="bottom")
+    fig.subplots_adjust(left=0.07 if len(panels) > 1 else 0.11, right=0.78 if len(panels) == 1 else 0.88,
+                        wspace=0.55, top=0.88, bottom=0.2)
+    fig.savefig(OUT / fname, dpi=160)
     plt.close(fig)
 
 
@@ -217,25 +236,34 @@ def before_after_plot(change, before, after, fname, title):
         runs[lab] = [[json.loads((d / f"C{c}K.json").read_text())["aggregate_tok_s"] / 5
                       for d in dirs if (d / f"C{c}K.json").exists() and (d / f"C{c}K.json").stat().st_size]
                      for c in ctxs]
-    fig, ax = plt.subplots(figsize=(8.6, 3.4))
-    style(ax)
+    fig, ax = plt.subplots(figsize=(8.6, 3.6))
+    style(ax, grid="y")
     w = 0.38
-    for k, (lab, color, name) in enumerate([(before, "#9a9a9a", "before"), (after, OURS, "after")]):
+    means = {}
+    for k, (lab, color, name) in enumerate([(before, OTHER2, "before"), (after, OURS, "after")]):
         for i, vals in enumerate(runs[lab]):
             if not vals:
                 continue
             x = i + (k - 0.5) * w
-            m = sum(vals) / len(vals)
-            ax.bar(x, m, w * 0.92, color=color, label=f"{name} ({max(len(v) for v in runs[lab])} runs)" if i == 0 else None)
-            ax.scatter([x] * len(vals), vals, s=12, color="black", zorder=3, alpha=0.7)
-            ax.text(x, m + 4, f"{m:.0f}", ha="center", va="bottom", fontsize=8, color=MUTED)
-    ax.set_xticks(range(len(ctxs)), [f"{c}K" for c in ctxs])
-    ax.set_ylabel("tok/s per agent, waiting included", fontsize=9, color=MUTED)
-    ax.set_title(title, fontsize=10, loc="left")
-    ax.legend(frameon=False, fontsize=8, loc="lower left")
+            m = means[lab, i] = sum(vals) / len(vals)
+            ax.bar(x, m, w * 0.9, color=color, label=f"{name} ({max(len(v) for v in runs[lab])} runs)" if i == 0 else None)
+            ax.scatter([x] * len(vals), vals, s=10, color=INK, zorder=3, alpha=0.7, linewidths=0)
+            ax.text(x, max(vals + [m]) + 5, f"{m:.0f}", ha="center", va="bottom", fontsize=8.5,
+                    color=OURS if k else MUTED, fontweight="bold" if k else "normal")
+    top = max(means.values())
+    for i in range(len(ctxs)):
+        if (before, i) in means and (after, i) in means:
+            ch = means[after, i] / means[before, i] - 1
+            ax.text(i, top * 1.17, f"{ch:+.0%}", ha="center", fontsize=9.5, color=OURS if ch > 0.05 else MUTED,
+                    fontweight="bold" if ch > 0.05 else "normal")
+    ax.set_ylim(0, top * 1.27)
+    ax.set_xticks(range(len(ctxs)), [f"{c}K context" for c in ctxs])
+    ax.set_ylabel("tok/s per agent, waiting included")
+    ax.set_title(title)
+    ax.legend(frameon=False, fontsize=8.5, loc="upper left", bbox_to_anchor=(1.0, 1.0))
     fig.text(0.01, 0.01, change, fontsize=7.5, color=MUTED)
     fig.tight_layout(rect=(0, 0.05, 1, 1))
-    fig.savefig(OUT / fname, dpi=160, facecolor="white")
+    fig.savefig(OUT / fname, dpi=160, facecolor=PAPER)
     plt.close(fig)
 
 
@@ -257,21 +285,19 @@ def quality_plot(before, after, fname, title):
             ci = 1.96 * (sum((x - m) ** 2 for x in d) / (len(d) - 1)) ** 0.5 / len(d) ** 0.5
             same = sum(max(ra[k][2], key=ra[k][2].get) == max(rb[k][2], key=rb[k][2].get) for k in ks) / len(ks)
             pts.append((int(f.stem.split("_")[1]) // 1024, m, ci, same))
-    fig, ax = plt.subplots(figsize=(8.6, 3.0))
-    style(ax)
+    fig, ax = plt.subplots(figsize=(8.6, 3.4))
+    style(ax, grid="y")
     xs = range(len(pts))
-    ax.axhline(0, color=MUTED, lw=1)
-    ax.errorbar(xs, [p[1] for p in pts], yerr=[p[2] for p in pts], fmt="o", color=OURS, capsize=4, lw=1.5)
-    for x, (c, m, ci, same) in zip(xs, pts):
-        ax.text(x + 0.1, m - 0.0016, f"{same:.1%} same\ntop token", fontsize=8, color=MUTED, va="top")
-    ax.set_xticks(list(xs), [f"{p[0]}K" for p in pts])
+    ax.axhline(0, color=MUTED, lw=0.8, ls=(0, (4, 3)))
+    ax.errorbar(xs, [p[1] for p in pts], yerr=[p[2] for p in pts], fmt="o", color=OURS, capsize=4, lw=1.5, ms=6)
+    ax.set_xticks(list(xs), [f"{p[0]}K\n{p[3]:.1%} same top token" for p in pts], fontsize=8.5)
     ax.set_xlim(-0.4, len(pts) - 0.2)
-    ax.set_ylabel("change in next-token loss (nats)", fontsize=9, color=MUTED)
-    ax.set_title(title, fontsize=10, loc="left")
+    ax.set_ylabel("change in loss (nats)")
+    ax.set_title(title)
     fig.text(0.01, 0.01, "after minus before, 2,047 scored tokens per context, 95% intervals; below 0 = after predicts better",
              fontsize=7.5, color=MUTED)
     fig.tight_layout(rect=(0, 0.06, 1, 1))
-    fig.savefig(OUT / fname, dpi=160, facecolor="white")
+    fig.savefig(OUT / fname, dpi=160, facecolor=PAPER)
     plt.close(fig)
 
 
@@ -282,14 +308,15 @@ if __name__ == "__main__":
     kernel_plot()
     before_after_plot("C3: BF16 pooled indexer keys + a lane per key block. 5 agents, GPU 0, same flags; dots are single runs.",
                       "ours-before-idxbf16", "ours-after-idxbf16", "c3_before_after.png",
-                      "C3 before vs after: tokens per agent, 5 agents on one RTX 5090")
+                      "C3, before and after: tokens per agent, 5 agents")
     quality_plot("before-bf16idx", "after-bf16idx", "c3_quality.png",
-                 "C3 quality: BF16 indexer keys vs FP32, same text, one RTX 5090")
-    # all five agents' tokens / wall time / 5: an engine that serves agents in turns gets no credit for the waiting
-    sweep_plot("sweep_decode.png", "Tokens per agent vs context, 5 agents sharing one RTX 5090",
-               "per_agent_incl_wait", False, "tok/s per agent, waiting included (higher is better)")
-    sweep_plot("sweep_decode_slowest.png", "Slowest of 5 agents vs context, one RTX 5090",
-               "per_stream_tok_s_min", False, "tok/s, slowest agent (higher is better)")
-    sweep_plot("sweep_cold_start.png", "Cold start vs context: 5 fresh prompts until the last first token",
-               "ttft_s_max", True, "seconds, log scale (lower is better)", logy=True)
+                 "C3 quality: BF16 indexer keys against FP32, same text")
+    # (a): all five agents' tokens / wall time / 5, so an engine that serves agents in turns gets no credit for the wait
+    sweep_figure("sweep_decode.png", [
+        ("(a) Tokens per agent", "per_agent_incl_wait", False, "tok/s per agent, waiting included"),
+        ("(b) Slowest of the 5 agents", "per_stream_tok_s_min", False, "tok/s, slowest agent")],
+        "Higher is better. One RTX 5090, 2,048 tokens out per agent.")
+    sweep_figure("sweep_cold_start.png", [
+        ("Cold start: 5 fresh prompts, until the last first token", "ttft_s_max", True, "seconds (log scale)", True)],
+        "Lower is better.")
     print("wrote", ", ".join(sorted(p.name for p in OUT.glob("*.png"))))

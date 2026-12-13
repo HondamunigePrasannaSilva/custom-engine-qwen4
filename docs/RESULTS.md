@@ -236,8 +236,9 @@ ENGINE_API_KEY=... scripts/bench_suite.sh strata http://127.0.0.1:8001/v1 MODEL 
 - One run per scenario and engine. The same engine varies about 5% between runs, so differences under ~5% are not
   established; the S5 difference between ours and Basalt is the one clearly larger than that.
 - Prompts are synthetic (random words, or source windows), not recorded agent sessions; drafts accepted 59-69%.
-- Quality was not re-measured: C1 leaves every score bitwise unchanged, so outputs are those of Basalt with the same
-  flags. Strata runs different weights.
+- Quality: C1 and C2 leave every score bitwise unchanged, so their outputs are those of Basalt with the same flags;
+  C3 changes the indexer's precision and was measured ([C3 before and after](#c3-before-and-after)). Strata runs
+  different weights.
 - Strata was not run at S2 and S5: S4 alone took 54 minutes, and one of its five requests returned no output.
 - C2's S5 run overlapped by a few seconds with a kernel micro-benchmark on the same GPU; that can only have lowered it.
 - S2 with C2 (273 / 240) is below C1's run (295 / 256) though the kernel is unchanged at 1K (16.5 us in both): run-to-run noise at short contexts is larger than ~5%; repeated runs are pending.
